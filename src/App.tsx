@@ -74,11 +74,35 @@ const PIPED_INSTANCES = [
   'https://api.piped.private.coffee',
 ];
 
+let cachedInvidiousInstances: string[] | null = null;
+
+async function getInvidiousInstances(): Promise<string[]> {
+  if (cachedInvidiousInstances) return cachedInvidiousInstances;
+  try {
+    const res = await fetch(
+      'https://api.invidious.io/instances.json?sort_by=health',
+      { signal: AbortSignal.timeout(4000) }
+    );
+    if (!res.ok) return [];
+    const data: [string, any][] = await res.json();
+    const list = data
+      .filter(([, v]) => v?.type === 'https' && v?.api && v?.cors && v?.uri)
+      .map(([, v]) => String(v.uri).replace(/\/$/, ''))
+      .slice(0, 6);
+    cachedInvidiousInstances = list;
+    return list;
+  } catch {
+    return [];
+  }
+}
+
 async function resolveFullAudioUrl(
   title: string,
   artist: string
 ): Promise<string | null> {
   const q = encodeURIComponent(`${title} ${artist} audio`);
+
+  // 1. Try Piped instances
   for (const base of PIPED_INSTANCES) {
     try {
       const searchRes = await fetch(`${base}/search?q=${q}&filter=music_songs`, {
@@ -96,7 +120,6 @@ async function resolveFullAudioUrl(
       if (!streamRes.ok) continue;
       const streamData = await streamRes.json();
       const audioStreams: any[] = streamData.audioStreams || [];
-      // Prefer m4a/mp4 for iOS Safari compatibility
       const m4a = audioStreams.find((s) =>
         String(s.mimeType || '').includes('mp4')
       );
@@ -106,6 +129,39 @@ async function resolveFullAudioUrl(
       // try next instance
     }
   }
+
+  // 2. Auto-discover healthy Invidious instances
+  const invidiousList = await getInvidiousInstances();
+  for (const base of invidiousList) {
+    try {
+      const searchRes = await fetch(
+        `${base}/api/v1/search?q=${q}&type=video`,
+        { signal: AbortSignal.timeout(4500) }
+      );
+      if (!searchRes.ok) continue;
+      const results: any[] = await searchRes.json();
+      const videoId = results[0]?.videoId;
+      if (!videoId) continue;
+
+      const videoRes = await fetch(`${base}/api/v1/videos/${videoId}`, {
+        signal: AbortSignal.timeout(4500),
+      });
+      if (!videoRes.ok) continue;
+      const videoData = await videoRes.json();
+      const formats: any[] = videoData.adaptiveFormats || [];
+      const audioOnly = formats.filter((f) =>
+        String(f.type || '').startsWith('audio/')
+      );
+      const m4a = audioOnly.find((f) =>
+        String(f.type || '').includes('mp4')
+      );
+      const best = m4a || audioOnly[0];
+      if (best?.url) return best.url;
+    } catch {
+      // try next instance
+    }
+  }
+
   return null;
 }
 
