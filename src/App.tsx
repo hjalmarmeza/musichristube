@@ -67,6 +67,48 @@ const FALLBACK_TRACKS: Track[] = [
   },
 ];
 
+const PIPED_INSTANCES = [
+  'https://pipedapi.kavin.rocks',
+  'https://pipedapi.tokhmi.xyz',
+  'https://pipedapi.moomoo.me',
+  'https://api.piped.private.coffee',
+];
+
+async function resolveFullAudioUrl(
+  title: string,
+  artist: string
+): Promise<string | null> {
+  const q = encodeURIComponent(`${title} ${artist} audio`);
+  for (const base of PIPED_INSTANCES) {
+    try {
+      const searchRes = await fetch(`${base}/search?q=${q}&filter=music_songs`, {
+        signal: AbortSignal.timeout(4500),
+      });
+      if (!searchRes.ok) continue;
+      const searchData = await searchRes.json();
+      const first = (searchData.items || [])[0];
+      if (!first?.url) continue;
+      const videoId = first.url.replace('/watch?v=', '');
+
+      const streamRes = await fetch(`${base}/streams/${videoId}`, {
+        signal: AbortSignal.timeout(4500),
+      });
+      if (!streamRes.ok) continue;
+      const streamData = await streamRes.json();
+      const audioStreams: any[] = streamData.audioStreams || [];
+      // Prefer m4a/mp4 for iOS Safari compatibility
+      const m4a = audioStreams.find((s) =>
+        String(s.mimeType || '').includes('mp4')
+      );
+      const best = m4a || audioStreams[0];
+      if (best?.url) return best.url;
+    } catch {
+      // try next instance
+    }
+  }
+  return null;
+}
+
 function formatTime(seconds: number): string {
   if (!Number.isFinite(seconds) || seconds < 0) return '0:00';
   const m = Math.floor(seconds / 60);
@@ -228,6 +270,8 @@ export default function App() {
   useEffect(() => {
     if (!currentTrack || !audioRef.current) return;
     const audio = audioRef.current;
+    let cancelled = false;
+
     if (currentTrack.previewUrl) {
       audio.src = currentTrack.previewUrl;
       audio
@@ -235,6 +279,20 @@ export default function App() {
         .then(() => setIsPlaying(true))
         .catch(() => setIsPlaying(false));
     }
+
+    resolveFullAudioUrl(currentTrack.title, currentTrack.artist).then(
+      (fullUrl) => {
+        if (cancelled || !fullUrl || !audioRef.current) return;
+        const wasPlaying = !audioRef.current.paused;
+        audioRef.current.src = fullUrl;
+        if (wasPlaying || !currentTrack.previewUrl) {
+          audioRef.current
+            .play()
+            .then(() => setIsPlaying(true))
+            .catch(() => {});
+        }
+      }
+    );
 
     if ('mediaSession' in navigator) {
       navigator.mediaSession.metadata = new MediaMetadata({
@@ -244,6 +302,10 @@ export default function App() {
         artwork: [{ src: currentTrack.artwork, sizes: '512x512', type: 'image/jpeg' }],
       });
     }
+
+    return () => {
+      cancelled = true;
+    };
   }, [currentTrack?.id]);
 
   const playTrack = (track: Track, list: Track[]) => {
