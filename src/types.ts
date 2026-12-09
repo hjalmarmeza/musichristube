@@ -1,0 +1,17 @@
+export interface Track {
+  id: string;
+  title: string;
+  artist: string;
+  album: string;
+  artwork: string;
+  previewUrl?: string;
+  durationMs?: number;
+}
+
+export interface Playlist {
+  id: string;
+  name: string;
+  tracks: Track[];
+}
+
+export type TabId = 'home' | 'explore' | 'radio' | 'library' | 'search';
