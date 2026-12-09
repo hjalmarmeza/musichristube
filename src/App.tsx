@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import {
+  ChevronDown,
   ChevronLeft,
   ChevronRight,
   Compass,
@@ -805,6 +806,21 @@ export default function App() {
             className="full-player-handle"
             onClick={() => setFullPlayerOpen(false)}
           />
+          <button
+            className="icon-btn"
+            style={{
+              alignSelf: 'flex-start',
+              color: '#ffffff',
+              marginBottom: 10,
+              padding: '6px 10px 6px 0',
+              gap: 4,
+              fontSize: 15,
+            }}
+            onClick={() => setFullPlayerOpen(false)}
+            aria-label="Cerrar reproductor"
+          >
+            <ChevronDown size={24} /> Cerrar
+          </button>
 
           <img
             className={`full-player-art ${isPlaying ? '' : 'paused'}`}
