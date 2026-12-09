@@ -106,6 +106,41 @@ async function searchItunes(query: string): Promise<Track[]> {
   return mapResults(data.results);
 }
 
+function BrandBadge() {
+  return (
+    <div
+      style={{
+        display: 'flex',
+        alignItems: 'center',
+        gap: 8,
+        padding: '5px 12px 5px 6px',
+        borderRadius: 999,
+        background: 'rgba(28, 28, 30, 0.85)',
+        border: '0.5px solid rgba(255, 255, 255, 0.16)',
+        backdropFilter: 'blur(12px)',
+      }}
+    >
+      <img
+        src="./icon.svg"
+        alt="MusichrisTube"
+        style={{ width: 24, height: 24, borderRadius: 6 }}
+      />
+      <span
+        style={{
+          fontSize: 13,
+          fontWeight: 700,
+          letterSpacing: '-0.01em',
+          background: 'linear-gradient(90deg, #ffffff 0%, #ffb3c1 100%)',
+          WebkitBackgroundClip: 'text',
+          WebkitTextFillColor: 'transparent',
+        }}
+      >
+        MusichrisTube
+      </span>
+    </div>
+  );
+}
+
 export default function App() {
   const [tab, setTab] = useState<TabId>('home');
   const [libSection, setLibSection] = useState<LibrarySection>('menu');
@@ -309,9 +344,7 @@ export default function App() {
         <>
           <div className="page-header">
             <h1 className="page-title">Inicio</h1>
-            <button className="avatar-btn" title="MusichrisTube">
-              MC
-            </button>
+            <BrandBadge />
           </div>
 
           <div className="section">
@@ -393,9 +426,7 @@ export default function App() {
         <>
           <div className="page-header">
             <h1 className="page-title">Explorar</h1>
-            <button className="avatar-btn" title="MusichrisTube">
-              MC
-            </button>
+            <BrandBadge />
           </div>
 
           <div className="section">
@@ -468,9 +499,7 @@ export default function App() {
             <>
               <div className="page-header">
                 <h1 className="page-title">Biblioteca</h1>
-                <button className="avatar-btn" title="MusichrisTube">
-                  MC
-                </button>
+                <BrandBadge />
               </div>
 
               <div className="library-menu">
