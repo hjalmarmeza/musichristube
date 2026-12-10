@@ -68,7 +68,7 @@ const FALLBACK_TRACKS: Track[] = [
 ];
 
 const ORACLE_AUDIO_BRIDGE =
-  'https://measured-cooperative-protecting-race.trycloudflare.com';
+  'https://specific-tuesday-washer-flickr.trycloudflare.com';
 
 function formatTime(seconds: number): string {
   if (!Number.isFinite(seconds) || seconds < 0) return '0:00';
