@@ -1,6 +1,15 @@
 import http from 'node:http';
 import { execFile } from 'node:child_process';
-import { existsSync } from 'node:fs';
+import { createHash } from 'node:crypto';
+import {
+  createReadStream,
+  existsSync,
+  mkdirSync,
+  readdirSync,
+  statSync,
+  unlinkSync,
+} from 'node:fs';
+import path from 'node:path';
 import { promisify } from 'node:util';
 
 const execFileAsync = promisify(execFile);
@@ -8,20 +17,51 @@ const execFileAsync = promisify(execFile);
 const PORT = Number(process.env.PORT || 3890);
 const YTDLP = '/home/ubuntu/musichristube-audio/yt-dlp';
 const COOKIES_PATH = '/home/ubuntu/musichristube-audio/cookies.txt';
+const CACHE_DIR = '/tmp/mct_cache';
+const MAX_CACHED_FILES = 60;
 
-// Cache resolved YouTube audio URLs for 2 hours
-const cache = new Map();
+mkdirSync(CACHE_DIR, { recursive: true });
+
 const inFlight = new Map();
-const CACHE_TTL_MS = 2 * 60 * 60 * 1000;
 
-async function resolveAudioStream(query) {
+function findCachedFile(hash) {
+  for (const ext of ['m4a', 'mp4', 'webm', 'opus']) {
+    const p = path.join(CACHE_DIR, `${hash}.${ext}`);
+    if (existsSync(p)) {
+      return { filePath: p, ext };
+    }
+  }
+  return null;
+}
+
+function pruneCacheIfNeeded() {
+  try {
+    const files = readdirSync(CACHE_DIR)
+      .map((name) => {
+        const full = path.join(CACHE_DIR, name);
+        return { full, mtimeMs: statSync(full).mtimeMs };
+      })
+      .sort((a, b) => a.mtimeMs - b.mtimeMs);
+    while (files.length > MAX_CACHED_FILES) {
+      const oldest = files.shift();
+      if (oldest) unlinkSync(oldest.full);
+    }
+  } catch {
+    // ignore cleanup errors
+  }
+}
+
+async function resolveAudioFile(query) {
   const key = query.toLowerCase().trim();
-  const hit = cache.get(key);
-  if (hit && Date.now() < hit.expiresAt) return hit;
+  const hash = createHash('sha1').update(key).digest('hex');
 
-  if (inFlight.has(key)) return inFlight.get(key);
+  const existing = findCachedFile(hash);
+  if (existing) return existing;
+
+  if (inFlight.has(hash)) return inFlight.get(hash);
 
   const promise = (async () => {
+    const outTemplate = path.join(CACHE_DIR, `${hash}.%(ext)s`);
     const args = [
       '--ignore-config',
       '--js-runtimes',
@@ -29,9 +69,9 @@ async function resolveAudioStream(query) {
       '--no-playlist',
       '--no-warnings',
       '-f',
-      'bestaudio[ext=m4a]/bestaudio',
-      '--print',
-      '%(ext)s\t%(duration)s\t%(url)s',
+      'bestaudio[ext=m4a]/bestaudio/best',
+      '-o',
+      outTemplate,
       `ytsearch1:${query}`,
     ];
 
@@ -39,28 +79,20 @@ async function resolveAudioStream(query) {
       args.unshift('--cookies', COOKIES_PATH);
     }
 
-    const { stdout } = await execFileAsync(YTDLP, args, {
-      timeout: 20000,
+    await execFileAsync(YTDLP, args, {
+      timeout: 45000,
       maxBuffer: 2 * 1024 * 1024,
     });
 
-    const line = stdout.trim().split('\n').pop() || '';
-    const [ext, dur, url] = line.split('\t');
-    if (!url || !url.startsWith('http')) throw new Error('No audio URL found');
-
-    const resolved = {
-      url,
-      contentType: ext === 'm4a' ? 'audio/mp4' : 'audio/webm',
-      duration: Number(dur || 0),
-      expiresAt: Date.now() + CACHE_TTL_MS,
-    };
-    cache.set(key, resolved);
-    return resolved;
+    const downloaded = findCachedFile(hash);
+    if (!downloaded) throw new Error('Audio download failed');
+    pruneCacheIfNeeded();
+    return downloaded;
   })().finally(() => {
-    inFlight.delete(key);
+    inFlight.delete(hash);
   });
 
-  inFlight.set(key, promise);
+  inFlight.set(hash, promise);
   return promise;
 }
 
@@ -73,6 +105,13 @@ function setCors(res) {
     'Content-Range, Content-Length, Accept-Ranges'
   );
 }
+
+const MIME_MAP = {
+  m4a: 'audio/mp4',
+  mp4: 'audio/mp4',
+  webm: 'audio/webm',
+  opus: 'audio/ogg',
+};
 
 const server = http.createServer(async (req, res) => {
   setCors(res);
@@ -156,7 +195,6 @@ const server = http.createServer(async (req, res) => {
       }
 
       const tracks = [];
-      // Batch lookup in iTunes API (chunks of 50)
       for (let i = 0; i < trackIds.length; i += 50) {
         const chunk = trackIds.slice(i, i + 50).join(',');
         const lookupRes = await fetch(
@@ -195,16 +233,6 @@ const server = http.createServer(async (req, res) => {
     return;
   }
 
-  if (urlObj.pathname === '/prepare') {
-    const q = urlObj.searchParams.get('q');
-    if (q) {
-      resolveAudioStream(q).catch(() => {});
-    }
-    res.writeHead(202, { 'Content-Type': 'application/json' });
-    res.end(JSON.stringify({ queued: true }));
-    return;
-  }
-
   if (urlObj.pathname === '/stream') {
     const q = urlObj.searchParams.get('q');
     if (!q) {
@@ -214,54 +242,49 @@ const server = http.createServer(async (req, res) => {
     }
 
     try {
-      const streamInfo = await resolveAudioStream(q);
-      const upstreamHeaders = {};
-      if (req.headers.range) {
-        upstreamHeaders.Range = req.headers.range;
-      }
+      const { filePath, ext } = await resolveAudioFile(q);
+      const stat = statSync(filePath);
+      const total = stat.size;
+      const contentType = MIME_MAP[ext] || 'audio/mp4';
+      const range = req.headers.range;
 
-      const upstream = await fetch(streamInfo.url, {
-        method: req.method === 'HEAD' ? 'HEAD' : 'GET',
-        headers: upstreamHeaders,
-      });
+      if (range) {
+        const match = range.match(/bytes=(\d+)-(\d*)/);
+        const start = match ? Number(match[1]) : 0;
+        const end = match && match[2] ? Math.min(Number(match[2]), total - 1) : total - 1;
 
-      if (!upstream.ok && upstream.status !== 206) {
-        cache.delete(q.toLowerCase().trim());
-        res.writeHead(502, { 'Content-Type': 'application/json' });
-        res.end(JSON.stringify({ error: `Upstream ${upstream.status}` }));
-        return;
-      }
-
-      const outHeaders = {
-        'Content-Type':
-          upstream.headers.get('content-type') || streamInfo.contentType,
-        'Accept-Ranges': 'bytes',
-        'Cache-Control': 'no-store',
-      };
-      const contentLength = upstream.headers.get('content-length');
-      const contentRange = upstream.headers.get('content-range');
-      if (contentLength) outHeaders['Content-Length'] = contentLength;
-      if (contentRange) outHeaders['Content-Range'] = contentRange;
-
-      res.writeHead(upstream.status, outHeaders);
-      if (req.method === 'HEAD' || !upstream.body) {
-        res.end();
-        return;
-      }
-
-      const reader = upstream.body.getReader();
-      req.on('close', () => {
-        reader.cancel().catch(() => {});
-      });
-
-      while (true) {
-        const { done, value } = await reader.read();
-        if (done) break;
-        if (!res.writableEnded) {
-          res.write(value);
+        if (start >= total || start > end) {
+          res.writeHead(416, { 'Content-Range': `bytes */${total}` });
+          res.end();
+          return;
         }
+
+        res.writeHead(206, {
+          'Content-Type': contentType,
+          'Content-Length': end - start + 1,
+          'Content-Range': `bytes ${start}-${end}/${total}`,
+          'Accept-Ranges': 'bytes',
+          'Cache-Control': 'no-store',
+        });
+
+        if (req.method === 'HEAD') {
+          res.end();
+          return;
+        }
+        createReadStream(filePath, { start, end }).pipe(res);
+      } else {
+        res.writeHead(200, {
+          'Content-Type': contentType,
+          'Content-Length': total,
+          'Accept-Ranges': 'bytes',
+          'Cache-Control': 'no-store',
+        });
+        if (req.method === 'HEAD') {
+          res.end();
+          return;
+        }
+        createReadStream(filePath).pipe(res);
       }
-      if (!res.writableEnded) res.end();
     } catch (err) {
       if (!res.headersSent) {
         res.writeHead(500, { 'Content-Type': 'application/json' });

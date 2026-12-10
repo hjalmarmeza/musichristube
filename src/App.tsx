@@ -69,7 +69,7 @@ const FALLBACK_TRACKS: Track[] = [
 ];
 
 const ORACLE_AUDIO_BRIDGE =
-  'https://specific-tuesday-washer-flickr.trycloudflare.com';
+  'https://ricky-numerical-provisions-alpha.trycloudflare.com';
 
 function formatTime(seconds: number): string {
   if (!Number.isFinite(seconds) || seconds < 0) return '0:00';
