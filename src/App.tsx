@@ -148,6 +148,8 @@ function BrandBadge() {
 export default function App() {
   const [tab, setTab] = useState<TabId>('home');
   const [libSection, setLibSection] = useState<LibrarySection>('menu');
+  const [selectedPlaylistId, setSelectedPlaylistId] = useState<string | null>(null);
+  const [importingApple, setImportingApple] = useState(false);
   const [query, setQuery] = useState('');
   const [searchResults, setSearchResults] = useState<Track[]>([]);
   const [searching, setSearching] = useState(false);
@@ -352,6 +354,76 @@ export default function App() {
       { id: Date.now().toString(), name: name.trim(), tracks: [] },
       ...prev,
     ]);
+  };
+
+  const importApplePlaylist = async () => {
+    const url = window.prompt(
+      'Pega el enlace de compartir de tu playlist de Apple Music:'
+    );
+    if (!url || !url.trim()) return;
+    setImportingApple(true);
+    try {
+      const res = await fetch(
+        `${ORACLE_AUDIO_BRIDGE}/import-apple?url=${encodeURIComponent(
+          url.trim()
+        )}`
+      );
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error || 'No se pudo importar');
+      setPlaylists((prev) => [
+        {
+          id: Date.now().toString(),
+          name: data.name || 'Playlist de Apple Music',
+          tracks: data.tracks || [],
+        },
+        ...prev,
+      ]);
+      window.alert(
+        `¡Lista "${data.name}" importada con ${data.tracks?.length || 0} canciones!`
+      );
+    } catch (err: any) {
+      window.alert(err?.message || 'Error al importar la playlist');
+    } finally {
+      setImportingApple(false);
+    }
+  };
+
+  const addTrackToPlaylist = (track: Track) => {
+    if (playlists.length === 0) {
+      const name = window.prompt(
+        'Aún no tienes playlists. Escribe un nombre para crear una y guardar esta canción:'
+      );
+      if (!name || !name.trim()) return;
+      setPlaylists([
+        { id: Date.now().toString(), name: name.trim(), tracks: [track] },
+      ]);
+      return;
+    }
+
+    let targetIndex = 0;
+    if (playlists.length > 1) {
+      const listText = playlists
+        .map((p, idx) => `${idx + 1}. ${p.name}`)
+        .join('\n');
+      const choice = window.prompt(
+        `Elige el número de la playlist:\n${listText}`
+      );
+      if (!choice) return;
+      const parsed = Number(choice.trim()) - 1;
+      if (!Number.isInteger(parsed) || parsed < 0 || parsed >= playlists.length) {
+        return;
+      }
+      targetIndex = parsed;
+    }
+
+    const target = playlists[targetIndex];
+    setPlaylists((prev) =>
+      prev.map((p) => {
+        if (p.id !== target.id) return p;
+        if (p.tracks.some((t) => t.id === track.id)) return p;
+        return { ...p, tracks: [...p.tracks, track] };
+      })
+    );
   };
 
   const uniqueArtists = Array.from(
@@ -642,44 +714,143 @@ export default function App() {
               >
                 <button
                   className="back-btn"
-                  onClick={() => setLibSection('menu')}
+                  onClick={() => {
+                    if (selectedPlaylistId) {
+                      setSelectedPlaylistId(null);
+                    } else {
+                      setLibSection('menu');
+                    }
+                  }}
                 >
-                  <ChevronLeft size={20} /> Biblioteca
+                  <ChevronLeft size={20} />{' '}
+                  {selectedPlaylistId ? 'Playlists' : 'Biblioteca'}
                 </button>
-                {libSection === 'playlists' && (
-                  <button className="pill-btn" onClick={createPlaylist}>
-                    <Plus size={14} style={{ verticalAlign: '-2px' }} /> Nueva
-                  </button>
+                {libSection === 'playlists' && !selectedPlaylistId && (
+                  <div style={{ display: 'flex', gap: 8 }}>
+                    <button
+                      className="pill-btn"
+                      onClick={importApplePlaylist}
+                      disabled={importingApple}
+                    >
+                      {importingApple ? 'Importando...' : 'Apple Music'}
+                    </button>
+                    <button className="pill-btn" onClick={createPlaylist}>
+                      <Plus size={14} style={{ verticalAlign: '-2px' }} /> Nueva
+                    </button>
+                  </div>
                 )}
               </div>
 
-              {libSection === 'playlists' && (
-                <>
-                  <h2 className="section-title">Playlists</h2>
-                  {playlists.length === 0 ? (
-                    <p style={{ color: 'var(--text-secondary)' }}>
-                      Aún no tienes playlists. Toca "+ Nueva" para crear una.
-                    </p>
-                  ) : (
-                    playlists.map((pl) => (
+              {libSection === 'playlists' && (() => {
+                const activePlaylist = playlists.find(
+                  (p) => p.id === selectedPlaylistId
+                );
+                if (activePlaylist) {
+                  return (
+                    <>
                       <div
-                        key={pl.id}
                         style={{
-                          padding: '14px 0',
-                          borderBottom: '0.5px solid var(--border)',
                           display: 'flex',
+                          alignItems: 'center',
                           justifyContent: 'space-between',
+                          marginBottom: 14,
                         }}
                       >
-                        <strong>{pl.name}</strong>
-                        <span style={{ color: 'var(--text-secondary)' }}>
-                          {pl.tracks.length} canciones
-                        </span>
+                        <h2 className="section-title" style={{ margin: 0 }}>
+                          {activePlaylist.name}
+                        </h2>
+                        {activePlaylist.tracks.length > 0 && (
+                          <button
+                            className="pill-btn"
+                            onClick={() =>
+                              playTrack(
+                                activePlaylist.tracks[0],
+                                activePlaylist.tracks
+                              )
+                            }
+                          >
+                            Reproducir
+                          </button>
+                        )}
                       </div>
-                    ))
-                  )}
-                </>
-              )}
+                      {activePlaylist.tracks.length === 0 ? (
+                        <p style={{ color: 'var(--text-secondary)' }}>
+                          Esta playlist está vacía. Usa el botón + en Buscar para añadir canciones.
+                        </p>
+                      ) : (
+                        <div className="track-list" style={{ margin: '0 -20px' }}>
+                          {activePlaylist.tracks.map((track) => (
+                            <div
+                              key={track.id}
+                              className="track-row"
+                              onClick={() =>
+                                playTrack(track, activePlaylist.tracks)
+                              }
+                            >
+                              <img
+                                className="track-art"
+                                src={track.artwork}
+                                alt={track.title}
+                              />
+                              <div className="track-info">
+                                <div
+                                  className={`track-title ${
+                                    currentTrack?.id === track.id ? 'active' : ''
+                                  }`}
+                                >
+                                  {track.title}
+                                </div>
+                                <div className="track-artist">
+                                  {track.artist}
+                                </div>
+                              </div>
+                            </div>
+                          ))}
+                        </div>
+                      )}
+                    </>
+                  );
+                }
+
+                return (
+                  <>
+                    <h2 className="section-title">Playlists</h2>
+                    {playlists.length === 0 ? (
+                      <p style={{ color: 'var(--text-secondary)' }}>
+                        Crea una playlist con "+ Nueva" o importa una desde "Apple Music".
+                      </p>
+                    ) : (
+                      playlists.map((pl) => (
+                        <div
+                          key={pl.id}
+                          onClick={() => setSelectedPlaylistId(pl.id)}
+                          style={{
+                            padding: '14px 0',
+                            borderBottom: '0.5px solid var(--border)',
+                            display: 'flex',
+                            justifyContent: 'space-between',
+                            alignItems: 'center',
+                            cursor: 'pointer',
+                          }}
+                        >
+                          <strong>{pl.name}</strong>
+                          <span
+                            style={{
+                              color: 'var(--text-secondary)',
+                              display: 'flex',
+                              alignItems: 'center',
+                              gap: 6,
+                            }}
+                          >
+                            {pl.tracks.length} canciones{' '}
+                            <ChevronRight size={16} />
+                          </span>
+                        </div>
+                      ))
+                    )}
+                  </>
+                );
+              })()}
 
               {libSection === 'artists' && (
                 <>
@@ -826,6 +997,16 @@ export default function App() {
                   </div>
                 </div>
                 <button
+                  className="icon-btn"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    addTrackToPlaylist(track);
+                  }}
+                  aria-label="Añadir a playlist"
+                >
+                  <Plus size={18} />
+                </button>
+                <button
                   className={`icon-btn ${isLiked(track.id) ? 'liked' : ''}`}
                   onClick={(e) => {
                     e.stopPropagation();
@@ -929,15 +1110,25 @@ export default function App() {
                 {currentTrack.artist}
               </div>
             </div>
-            <button
-              className={`icon-btn ${isLiked(currentTrack.id) ? 'liked' : ''}`}
-              onClick={() => toggleLike(currentTrack)}
-            >
-              <Heart
-                size={24}
-                fill={isLiked(currentTrack.id) ? 'currentColor' : 'none'}
-              />
-            </button>
+            <div style={{ display: 'flex', alignItems: 'center', gap: 4 }}>
+              <button
+                className="icon-btn"
+                style={{ color: '#ffffff' }}
+                onClick={() => addTrackToPlaylist(currentTrack)}
+                aria-label="Añadir a playlist"
+              >
+                <Plus size={24} />
+              </button>
+              <button
+                className={`icon-btn ${isLiked(currentTrack.id) ? 'liked' : ''}`}
+                onClick={() => toggleLike(currentTrack)}
+              >
+                <Heart
+                  size={24}
+                  fill={isLiked(currentTrack.id) ? 'currentColor' : 'none'}
+                />
+              </button>
+            </div>
           </div>
 
           <input
