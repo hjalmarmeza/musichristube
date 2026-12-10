@@ -239,6 +239,27 @@ const server = http.createServer(async (req, res) => {
     return;
   }
 
+  if (urlObj.pathname === '/prepare-sync') {
+    const q = urlObj.searchParams.get('q');
+    if (!q) {
+      res.writeHead(400, { 'Content-Type': 'application/json' });
+      res.end(JSON.stringify({ error: 'Missing q' }));
+      return;
+    }
+    try {
+      const key = normalizeKey(q);
+      const hash = createHash('sha1').update(key).digest('hex');
+      const wasCached = Boolean(findCachedFile(hash));
+      await resolveAudioFile(q);
+      res.writeHead(200, { 'Content-Type': 'application/json' });
+      res.end(JSON.stringify({ ready: true, cached: wasCached }));
+    } catch (err) {
+      res.writeHead(500, { 'Content-Type': 'application/json' });
+      res.end(JSON.stringify({ ready: false, error: err?.message || 'Failed' }));
+    }
+    return;
+  }
+
   if (urlObj.pathname === '/warm-playlist' && req.method === 'POST') {
     let body = '';
     req.on('data', (chunk) => {

@@ -678,3 +678,26 @@ body {
 .menu-item.danger {
   color: #ff453a;
 }
+
+.menu-quick-grid {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 8px;
+  padding: 16px 14px 14px;
+  border-bottom: 0.5px solid var(--border);
+}
+
+.menu-quick-btn {
+  border: none;
+  background: rgba(255, 255, 255, 0.08);
+  color: #ffffff;
+  border-radius: 14px;
+  padding: 12px 6px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 6px;
+  font-size: 12px;
+  font-weight: 500;
+  cursor: pointer;
+}

@@ -9,6 +9,7 @@ import {
   Disc,
   Heart,
   Home,
+  Info,
   Library,
   ListMusic,
   Loader2,
@@ -25,6 +26,7 @@ import {
   Shuffle,
   SkipBack,
   SkipForward,
+  Star,
   Trash2,
 } from 'lucide-react';
 import { Playlist, TabId, Track } from './types';
@@ -159,6 +161,8 @@ export default function App() {
   const [playlistFilter, setPlaylistFilter] = useState('');
   const [editingPlaylist, setEditingPlaylist] = useState(false);
   const [playlistMenuOpen, setPlaylistMenuOpen] = useState(false);
+  const [songMenuTrack, setSongMenuTrack] = useState<Track | null>(null);
+  const [songMenuMode, setSongMenuMode] = useState<'actions' | 'playlists' | 'credits'>('actions');
   const [importingApple, setImportingApple] = useState(false);
   const [query, setQuery] = useState('');
   const [searchResults, setSearchResults] = useState<Track[]>([]);
@@ -277,17 +281,55 @@ export default function App() {
 
   useEffect(() => {
     if (!currentTrack || !audioRef.current) return;
-    const audio = audioRef.current;
+    let cancelled = false;
+    const queryStr = `${currentTrack.title} ${currentTrack.artist} audio`;
     const streamUrl = `${ORACLE_AUDIO_BRIDGE}/stream?q=${encodeURIComponent(
-      `${currentTrack.title} ${currentTrack.artist} audio`
+      queryStr
     )}`;
+
     setIsBuffering(true);
-    audio.src = streamUrl;
-    audio
-      .play()
-      .then(() => setIsPlaying(true))
+    let previewStarted = false;
+
+    const previewTimer = setTimeout(() => {
+      if (cancelled || !currentTrack.previewUrl || !audioRef.current) return;
+      previewStarted = true;
+      audioRef.current.src = currentTrack.previewUrl;
+      audioRef.current
+        .play()
+        .then(() => setIsPlaying(true))
+        .catch(() => setIsPlaying(false));
+    }, 350);
+
+    fetch(
+      `${ORACLE_AUDIO_BRIDGE}/prepare-sync?q=${encodeURIComponent(queryStr)}`,
+      { signal: AbortSignal.timeout(48000) }
+    )
+      .then((r) => (r.ok ? r.json() : null))
+      .then((data) => {
+        clearTimeout(previewTimer);
+        if (cancelled || !data?.ready || !audioRef.current) return;
+        const resumeAt = previewStarted ? audioRef.current.currentTime : 0;
+        audioRef.current.src = streamUrl;
+        if (resumeAt > 0.5) {
+          audioRef.current.addEventListener(
+            'loadedmetadata',
+            () => {
+              if (audioRef.current && resumeAt < audioRef.current.duration) {
+                audioRef.current.currentTime = resumeAt;
+              }
+            },
+            { once: true }
+          );
+        }
+        audioRef.current
+          .play()
+          .then(() => {
+            setIsPlaying(true);
+            setIsBuffering(false);
+          })
+          .catch(() => setIsBuffering(false));
+      })
       .catch(() => {
-        setIsPlaying(false);
         setIsBuffering(false);
       });
 
@@ -314,6 +356,11 @@ export default function App() {
         }
       });
     }
+
+    return () => {
+      cancelled = true;
+      clearTimeout(previewTimer);
+    };
   }, [currentTrack?.id]);
 
   useEffect(() => {
@@ -505,42 +552,24 @@ export default function App() {
     );
   };
 
-  const addTrackToPlaylist = (track: Track) => {
-    if (playlists.length === 0) {
-      const name = window.prompt(
-        'Aún no tienes playlists. Escribe un nombre para crear una y guardar esta canción:'
-      );
-      if (!name || !name.trim()) return;
-      setPlaylists([
-        { id: Date.now().toString(), name: name.trim(), tracks: [track] },
-      ]);
-      return;
-    }
+  const openSongMenu = (track: Track) => {
+    setSongMenuTrack(track);
+    setSongMenuMode('actions');
+  };
 
-    let targetIndex = 0;
-    if (playlists.length > 1) {
-      const listText = playlists
-        .map((p, idx) => `${idx + 1}. ${p.name}`)
-        .join('\n');
-      const choice = window.prompt(
-        `Elige el número de la playlist:\n${listText}`
-      );
-      if (!choice) return;
-      const parsed = Number(choice.trim()) - 1;
-      if (!Number.isInteger(parsed) || parsed < 0 || parsed >= playlists.length) {
-        return;
-      }
-      targetIndex = parsed;
-    }
-
-    const target = playlists[targetIndex];
+  const addTrackToPlaylistById = (playlistId: string, track: Track) => {
     setPlaylists((prev) =>
       prev.map((p) => {
-        if (p.id !== target.id) return p;
+        if (p.id !== playlistId) return p;
         if (p.tracks.some((t) => t.id === track.id)) return p;
         return { ...p, tracks: [...p.tracks, track] };
       })
     );
+    setSongMenuTrack(null);
+  };
+
+  const addTrackToPlaylist = (track: Track) => {
+    openSongMenu(track);
   };
 
   const uniqueArtists = Array.from(
@@ -1489,6 +1518,171 @@ export default function App() {
           <span>Buscar</span>
         </button>
       </nav>
+      )}
+
+      {songMenuTrack && (
+        <div className="menu-overlay" onClick={() => setSongMenuTrack(null)}>
+          <div className="menu-sheet" onClick={(e) => e.stopPropagation()}>
+            <div
+              style={{
+                display: 'flex',
+                alignItems: 'center',
+                gap: 12,
+                padding: '14px 16px',
+                borderBottom: '0.5px solid var(--border)',
+              }}
+            >
+              <img
+                src={songMenuTrack.artwork}
+                alt={songMenuTrack.title}
+                style={{ width: 46, height: 46, borderRadius: 8, objectFit: 'cover' }}
+              />
+              <div className="track-info">
+                <div className="track-title" style={{ fontWeight: 600 }}>
+                  {songMenuTrack.title}
+                </div>
+                <div className="track-artist">{songMenuTrack.artist}</div>
+              </div>
+            </div>
+
+            {songMenuMode === 'actions' && (
+              <>
+                <div className="menu-quick-grid">
+                  <button
+                    className="menu-quick-btn"
+                    onClick={() => {
+                      toggleLike(songMenuTrack);
+                      setSongMenuTrack(null);
+                    }}
+                  >
+                    <Star
+                      size={20}
+                      color={isLiked(songMenuTrack.id) ? '#fa243c' : '#ffffff'}
+                      fill={isLiked(songMenuTrack.id) ? '#fa243c' : 'none'}
+                    />
+                    <span>{isLiked(songMenuTrack.id) ? 'En favoritos' : 'Favorito'}</span>
+                  </button>
+                  <button
+                    className="menu-quick-btn"
+                    onClick={() => {
+                      if (navigator.share) {
+                        navigator
+                          .share({
+                            title: songMenuTrack.title,
+                            text: `Escucha "${songMenuTrack.title}" de ${songMenuTrack.artist} en MusichrisTube`,
+                            url: 'https://hjalmarmeza.github.io/musichristube/',
+                          })
+                          .catch(() => {});
+                      }
+                      setSongMenuTrack(null);
+                    }}
+                  >
+                    <Share size={20} />
+                    <span>Compartir</span>
+                  </button>
+                  <button
+                    className="menu-quick-btn"
+                    onClick={() => {
+                      const artist = songMenuTrack.artist;
+                      setSongMenuTrack(null);
+                      setFullPlayerOpen(false);
+                      openGenre(artist, artist);
+                    }}
+                  >
+                    <Radio size={20} />
+                    <span>Crear estación</span>
+                  </button>
+                </div>
+
+                <button
+                  className="menu-item"
+                  onClick={() => setSongMenuMode('playlists')}
+                >
+                  <ListMusic size={20} /> Agregar a playlist
+                </button>
+                <button
+                  className="menu-item"
+                  onClick={() => {
+                    const artist = songMenuTrack.artist;
+                    setSongMenuTrack(null);
+                    setFullPlayerOpen(false);
+                    openGenre(artist, artist);
+                  }}
+                >
+                  <Mic2 size={20} /> Ir a {songMenuTrack.artist}
+                </button>
+                <button
+                  className="menu-item"
+                  style={{ borderBottom: 'none' }}
+                  onClick={() => setSongMenuMode('credits')}
+                >
+                  <Info size={20} /> Ver créditos
+                </button>
+              </>
+            )}
+
+            {songMenuMode === 'playlists' && (
+              <>
+                <div
+                  style={{
+                    padding: '12px 18px',
+                    fontSize: 13,
+                    fontWeight: 600,
+                    color: 'var(--text-secondary)',
+                    borderBottom: '0.5px solid var(--border)',
+                  }}
+                >
+                  Elige una playlist
+                </div>
+                {playlists.map((pl) => (
+                  <button
+                    key={pl.id}
+                    className="menu-item"
+                    onClick={() => addTrackToPlaylistById(pl.id, songMenuTrack)}
+                  >
+                    <ListMusic size={18} />
+                    <span style={{ flex: 1 }}>{pl.name}</span>
+                    <span style={{ fontSize: 13, color: 'var(--text-secondary)' }}>
+                      {pl.tracks.length}
+                    </span>
+                  </button>
+                ))}
+                <button
+                  className="menu-item"
+                  style={{ color: '#fa243c', borderBottom: 'none' }}
+                  onClick={() => {
+                    const name = window.prompt('Nombre de la nueva playlist:');
+                    if (!name || !name.trim()) return;
+                    const newPl: Playlist = {
+                      id: Date.now().toString(),
+                      name: name.trim(),
+                      tracks: [songMenuTrack],
+                    };
+                    setPlaylists((prev) => [newPl, ...prev]);
+                    setSongMenuTrack(null);
+                  }}
+                >
+                  <Plus size={18} /> Nueva playlist
+                </button>
+              </>
+            )}
+
+            {songMenuMode === 'credits' && (
+              <div style={{ padding: '16px 20px', fontSize: 15, lineHeight: 1.7 }}>
+                <div><strong>Canción:</strong> {songMenuTrack.title}</div>
+                <div><strong>Artista:</strong> {songMenuTrack.artist}</div>
+                <div><strong>Álbum:</strong> {songMenuTrack.album}</div>
+                <button
+                  className="pill-btn"
+                  style={{ marginTop: 14, width: '100%' }}
+                  onClick={() => setSongMenuTrack(null)}
+                >
+                  Cerrar
+                </button>
+              </div>
+            )}
+          </div>
+        </div>
       )}
     </div>
   );
