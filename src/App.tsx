@@ -67,101 +67,41 @@ const FALLBACK_TRACKS: Track[] = [
   },
 ];
 
-const PIPED_INSTANCES = [
-  'https://pipedapi.kavin.rocks',
-  'https://pipedapi.tokhmi.xyz',
-  'https://pipedapi.moomoo.me',
-  'https://api.piped.private.coffee',
-];
+const SEARCH_INSTANCES = [
+  { type: 'piped', base: 'https://api.piped.private.coffee' },
+  { type: 'invidious', base: 'https://yt.chocolatemoo53.com' },
+] as const;
 
-let cachedInvidiousInstances: string[] | null = null;
-
-async function getInvidiousInstances(): Promise<string[]> {
-  if (cachedInvidiousInstances) return cachedInvidiousInstances;
-  try {
-    const res = await fetch(
-      'https://api.invidious.io/instances.json?sort_by=health',
-      { signal: AbortSignal.timeout(4000) }
-    );
-    if (!res.ok) return [];
-    const data: [string, any][] = await res.json();
-    const list = data
-      .filter(([, v]) => v?.type === 'https' && v?.api && v?.cors && v?.uri)
-      .map(([, v]) => String(v.uri).replace(/\/$/, ''))
-      .slice(0, 6);
-    cachedInvidiousInstances = list;
-    return list;
-  } catch {
-    return [];
-  }
-}
-
-async function resolveFullAudioUrl(
+async function resolveYouTubeVideoId(
   title: string,
   artist: string
 ): Promise<string | null> {
   const q = encodeURIComponent(`${title} ${artist} audio`);
 
-  // 1. Try Piped instances
-  for (const base of PIPED_INSTANCES) {
+  for (const inst of SEARCH_INSTANCES) {
     try {
-      const searchRes = await fetch(`${base}/search?q=${q}&filter=music_songs`, {
-        signal: AbortSignal.timeout(4500),
-      });
-      if (!searchRes.ok) continue;
-      const searchData = await searchRes.json();
-      const first = (searchData.items || [])[0];
-      if (!first?.url) continue;
-      const videoId = first.url.replace('/watch?v=', '');
-
-      const streamRes = await fetch(`${base}/streams/${videoId}`, {
-        signal: AbortSignal.timeout(4500),
-      });
-      if (!streamRes.ok) continue;
-      const streamData = await streamRes.json();
-      const audioStreams: any[] = streamData.audioStreams || [];
-      const m4a = audioStreams.find((s) =>
-        String(s.mimeType || '').includes('mp4')
-      );
-      const best = m4a || audioStreams[0];
-      if (best?.url) return best.url;
+      if (inst.type === 'piped') {
+        const res = await fetch(
+          `${inst.base}/search?q=${q}&filter=music_songs`,
+          { signal: AbortSignal.timeout(4000) }
+        );
+        if (!res.ok) continue;
+        const data = await res.json();
+        const url = data.items?.[0]?.url;
+        if (url) return String(url).replace('/watch?v=', '');
+      } else {
+        const res = await fetch(
+          `${inst.base}/api/v1/search?q=${q}&type=video`,
+          { signal: AbortSignal.timeout(4000) }
+        );
+        if (!res.ok) continue;
+        const data: any[] = await res.json();
+        if (data[0]?.videoId) return String(data[0].videoId);
+      }
     } catch {
       // try next instance
     }
   }
-
-  // 2. Auto-discover healthy Invidious instances
-  const invidiousList = await getInvidiousInstances();
-  for (const base of invidiousList) {
-    try {
-      const searchRes = await fetch(
-        `${base}/api/v1/search?q=${q}&type=video`,
-        { signal: AbortSignal.timeout(4500) }
-      );
-      if (!searchRes.ok) continue;
-      const results: any[] = await searchRes.json();
-      const videoId = results[0]?.videoId;
-      if (!videoId) continue;
-
-      const videoRes = await fetch(`${base}/api/v1/videos/${videoId}`, {
-        signal: AbortSignal.timeout(4500),
-      });
-      if (!videoRes.ok) continue;
-      const videoData = await videoRes.json();
-      const formats: any[] = videoData.adaptiveFormats || [];
-      const audioOnly = formats.filter((f) =>
-        String(f.type || '').startsWith('audio/')
-      );
-      const m4a = audioOnly.find((f) =>
-        String(f.type || '').includes('mp4')
-      );
-      const best = m4a || audioOnly[0];
-      if (best?.url) return best.url;
-    } catch {
-      // try next instance
-    }
-  }
-
   return null;
 }
 
@@ -281,6 +221,9 @@ export default function App() {
   const [duration, setDuration] = useState(0);
 
   const audioRef = useRef<HTMLAudioElement | null>(null);
+  const ytPlayerRef = useRef<any>(null);
+  const usingYtRef = useRef<boolean>(false);
+  const playNextRef = useRef<() => void>(() => {});
   const currentTrack = currentIndex >= 0 ? queue[currentIndex] : null;
 
   useEffect(() => {
@@ -324,9 +267,27 @@ export default function App() {
   }, [query, tab]);
 
   useEffect(() => {
+    if (!usingYtRef.current || !isPlaying) return;
+    const id = setInterval(() => {
+      const yt = ytPlayerRef.current;
+      if (!yt || typeof yt.getCurrentTime !== 'function') return;
+      const t = yt.getCurrentTime();
+      const d = yt.getDuration();
+      if (Number.isFinite(t)) setCurrentTime(t);
+      if (Number.isFinite(d) && d > 0) setDuration(d);
+    }, 500);
+    return () => clearInterval(id);
+  }, [isPlaying, currentTrack?.id]);
+
+  useEffect(() => {
     if (!currentTrack || !audioRef.current) return;
     const audio = audioRef.current;
     let cancelled = false;
+    usingYtRef.current = false;
+
+    try {
+      ytPlayerRef.current?.pauseVideo?.();
+    } catch {}
 
     if (currentTrack.previewUrl) {
       audio.src = currentTrack.previewUrl;
@@ -336,17 +297,46 @@ export default function App() {
         .catch(() => setIsPlaying(false));
     }
 
-    resolveFullAudioUrl(currentTrack.title, currentTrack.artist).then(
-      (fullUrl) => {
-        if (cancelled || !fullUrl || !audioRef.current) return;
-        const wasPlaying = !audioRef.current.paused;
-        audioRef.current.src = fullUrl;
-        if (wasPlaying || !currentTrack.previewUrl) {
-          audioRef.current
-            .play()
-            .then(() => setIsPlaying(true))
-            .catch(() => {});
+    resolveYouTubeVideoId(currentTrack.title, currentTrack.artist).then(
+      (videoId) => {
+        if (cancelled || !videoId) return;
+        const YT = (window as any).YT;
+        if (!YT?.Player) return;
+
+        if (ytPlayerRef.current && typeof ytPlayerRef.current.loadVideoById === 'function') {
+          ytPlayerRef.current.loadVideoById(videoId);
+          return;
         }
+
+        ytPlayerRef.current = new YT.Player('yt-audio-host', {
+          height: '1',
+          width: '1',
+          videoId,
+          playerVars: {
+            autoplay: 1,
+            playsinline: 1,
+            controls: 0,
+            rel: 0,
+          },
+          events: {
+            onReady: (ev: any) => {
+              if (!cancelled) ev.target.playVideo();
+            },
+            onStateChange: (ev: any) => {
+              if (ev.data === 1) {
+                usingYtRef.current = true;
+                audioRef.current?.pause();
+                setIsPlaying(true);
+                const d = ev.target.getDuration?.();
+                if (Number.isFinite(d) && d > 0) setDuration(d);
+              } else if (ev.data === 2 && usingYtRef.current) {
+                setIsPlaying(false);
+              } else if (ev.data === 0 && usingYtRef.current) {
+                playNextRef.current();
+              }
+            },
+          },
+        });
       }
     );
 
@@ -374,8 +364,19 @@ export default function App() {
   };
 
   const togglePlay = () => {
+    if (!currentTrack) return;
+    if (usingYtRef.current && ytPlayerRef.current) {
+      if (isPlaying) {
+        ytPlayerRef.current.pauseVideo?.();
+        setIsPlaying(false);
+      } else {
+        ytPlayerRef.current.playVideo?.();
+        setIsPlaying(true);
+      }
+      return;
+    }
     const audio = audioRef.current;
-    if (!audio || !currentTrack) return;
+    if (!audio) return;
     if (isPlaying) {
       audio.pause();
       setIsPlaying(false);
@@ -391,6 +392,8 @@ export default function App() {
     if (queue.length === 0) return;
     setCurrentIndex((prev) => (prev + 1) % queue.length);
   };
+
+  playNextRef.current = playNext;
 
   const playPrev = () => {
     if (queue.length === 0) return;
@@ -453,9 +456,27 @@ export default function App() {
     <div className="app-shell">
       <audio
         ref={audioRef}
-        onTimeUpdate={(e) => setCurrentTime(e.currentTarget.currentTime)}
-        onLoadedMetadata={(e) => setDuration(e.currentTarget.duration)}
-        onEnded={playNext}
+        onTimeUpdate={(e) => {
+          if (!usingYtRef.current) setCurrentTime(e.currentTarget.currentTime);
+        }}
+        onLoadedMetadata={(e) => {
+          if (!usingYtRef.current) setDuration(e.currentTarget.duration);
+        }}
+        onEnded={() => {
+          if (!usingYtRef.current) playNext();
+        }}
+      />
+      <div
+        id="yt-audio-host"
+        style={{
+          position: 'fixed',
+          bottom: 0,
+          left: 0,
+          width: 1,
+          height: 1,
+          opacity: 0.01,
+          pointerEvents: 'none',
+        }}
       />
 
       {tab === 'home' && (
@@ -1009,7 +1030,11 @@ export default function App() {
             value={currentTime}
             onChange={(e) => {
               const t = Number(e.target.value);
-              if (audioRef.current) audioRef.current.currentTime = t;
+              if (usingYtRef.current && ytPlayerRef.current?.seekTo) {
+                ytPlayerRef.current.seekTo(t, true);
+              } else if (audioRef.current) {
+                audioRef.current.currentTime = t;
+              }
               setCurrentTime(t);
             }}
           />
