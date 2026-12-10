@@ -170,6 +170,7 @@ export default function App() {
   const [playlistFilter, setPlaylistFilter] = useState('');
   const [editingPlaylist, setEditingPlaylist] = useState(false);
   const [reorderingPlaylists, setReorderingPlaylists] = useState(false);
+  const [playlistsMenuOpen, setPlaylistsMenuOpen] = useState(false);
   const [playlistMenuOpen, setPlaylistMenuOpen] = useState(false);
   const [songMenuTrack, setSongMenuTrack] = useState<Track | null>(null);
   const [songMenuMode, setSongMenuMode] = useState<'actions' | 'playlists' | 'credits'>('actions');
@@ -232,6 +233,19 @@ export default function App() {
   useEffect(() => {
     localStorage.setItem('mct_playlists', JSON.stringify(playlists));
   }, [playlists]);
+
+  useEffect(() => {
+    if (!selectedPlaylistId) return;
+    const pl = playlists.find((p) => p.id === selectedPlaylistId);
+    if (!pl || pl.tracks.length === 0) return;
+    fetch(`${ORACLE_AUDIO_BRIDGE}/warm-playlist`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        queries: pl.tracks.slice(0, 30).map((t) => `${t.title} ${t.artist} audio`),
+      }),
+    }).catch(() => {});
+  }, [selectedPlaylistId]);
 
   useEffect(() => {
     const shareId = new URLSearchParams(window.location.search).get('playlist');
@@ -939,29 +953,42 @@ export default function App() {
                   {selectedPlaylistId ? 'Playlists' : 'Biblioteca'}
                 </button>
                 {libSection === 'playlists' && !selectedPlaylistId && (
-                  <div style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
+                  reorderingPlaylists ? (
                     <button
                       className="pill-btn"
-                      onClick={() => setReorderingPlaylists((v) => !v)}
+                      onClick={() => setReorderingPlaylists(false)}
                     >
-                      {reorderingPlaylists ? 'Listo' : 'Ordenar'}
+                      Listo
                     </button>
-                    <button
-                      className="pill-btn"
-                      onClick={importApplePlaylist}
-                      disabled={importingApple}
+                  ) : (
+                    <div
+                      style={{
+                        display: 'flex',
+                        alignItems: 'center',
+                        gap: 6,
+                        background: 'var(--bg-secondary)',
+                        borderRadius: 999,
+                        padding: '3px 6px',
+                      }}
                     >
-                      {importingApple ? 'Importando...' : 'Apple Music'}
-                    </button>
-                    <button
-                      className="pill-btn"
-                      onClick={createPlaylist}
-                      aria-label="Nueva playlist"
-                      style={{ width: 34, height: 34, padding: 0, display: 'flex', alignItems: 'center', justifyContent: 'center' }}
-                    >
-                      <Plus size={18} />
-                    </button>
-                  </div>
+                      <button
+                        className="icon-btn"
+                        style={{ color: '#ffffff', padding: 6 }}
+                        onClick={createPlaylist}
+                        aria-label="Nueva playlist"
+                      >
+                        <Plus size={19} />
+                      </button>
+                      <button
+                        className="icon-btn"
+                        style={{ color: '#ffffff', padding: 6 }}
+                        onClick={() => setPlaylistsMenuOpen(true)}
+                        aria-label="Opciones de playlists"
+                      >
+                        <MoreHorizontal size={19} />
+                      </button>
+                    </div>
+                  )
                 )}
                 {libSection === 'playlists' && selectedPlaylistId && (
                   editingPlaylist ? (
@@ -1246,6 +1273,41 @@ export default function App() {
                           )}
                         </div>
                       ))
+                    )}
+
+                    {playlistsMenuOpen && (
+                      <div
+                        className="menu-overlay"
+                        onClick={() => setPlaylistsMenuOpen(false)}
+                      >
+                        <div
+                          className="menu-sheet"
+                          onClick={(e) => e.stopPropagation()}
+                        >
+                          <button
+                            className="menu-item"
+                            onClick={() => {
+                              setPlaylistsMenuOpen(false);
+                              importApplePlaylist();
+                            }}
+                          >
+                            <Music size={20} />{' '}
+                            {importingApple
+                              ? 'Importando...'
+                              : 'Importar de Apple Music'}
+                          </button>
+                          <button
+                            className="menu-item"
+                            style={{ borderBottom: 'none' }}
+                            onClick={() => {
+                              setPlaylistsMenuOpen(false);
+                              setReorderingPlaylists(true);
+                            }}
+                          >
+                            <ListMusic size={20} /> Ordenar playlists
+                          </button>
+                        </div>
+                      </div>
                     )}
                   </>
                 );

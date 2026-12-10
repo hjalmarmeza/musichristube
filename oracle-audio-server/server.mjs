@@ -20,6 +20,7 @@ const execFileAsync = promisify(execFile);
 const PORT = Number(process.env.PORT || 3890);
 const YTDLP = '/home/ubuntu/musichristube-audio/yt-dlp';
 const COOKIES_PATH = '/home/ubuntu/musichristube-audio/cookies.txt';
+const ANDROID_EXTRACTOR_URL = 'https://supplies-gnome-easy-after.trycloudflare.com';
 const CACHE_DIR = '/home/ubuntu/musichristube-audio/cache';
 const SHARES_DIR = '/home/ubuntu/musichristube-audio/shares';
 const MAX_CACHE_BYTES = Math.floor(2.5 * 1024 * 1024 * 1024); // 2.5 GB
@@ -85,6 +86,32 @@ async function resolveAudioFile(query) {
   if (inFlight.has(hash)) return inFlight.get(hash);
 
   const promise = (async () => {
+    // 1. Try Android home-Wi-Fi extractor first (no YouTube datacenter bot block)
+    if (ANDROID_EXTRACTOR_URL) {
+      try {
+        const res = await fetch(
+          `${ANDROID_EXTRACTOR_URL}/fetch?q=${encodeURIComponent(query)}`,
+          { signal: AbortSignal.timeout(45000) }
+        );
+        if (res.ok) {
+          const extHeader = res.headers.get('x-audio-ext') || 'm4a';
+          const ext = ['m4a', 'mp4', 'webm', 'opus'].includes(extHeader)
+            ? extHeader
+            : 'm4a';
+          const buf = Buffer.from(await res.arrayBuffer());
+          if (buf.length > 10000) {
+            const dest = path.join(CACHE_DIR, `${hash}.${ext}`);
+            writeFileSync(dest, buf);
+            pruneCacheIfNeeded();
+            return { filePath: dest, ext };
+          }
+        }
+      } catch {
+        // fallback to local yt-dlp below
+      }
+    }
+
+    // 2. Fallback to local yt-dlp
     const outTemplate = path.join(CACHE_DIR, `${hash}.%(ext)s`);
     const args = [
       '--ignore-config',
@@ -137,7 +164,7 @@ async function processWarmQueue() {
     } catch {
       // skip failed track
     }
-    await new Promise((r) => setTimeout(r, 1500));
+    await new Promise((r) => setTimeout(r, 3000));
   }
   warming = false;
 }
@@ -302,6 +329,11 @@ const server = http.createServer(async (req, res) => {
         },
         signal: AbortSignal.timeout(10000),
       });
+      if (pageRes.status === 404) {
+        throw new Error(
+          'Apple Music devolvió 404: esa playlist está en modo privado. En Apple Music edita la playlist y activa "Mostrar en mi perfil" para poder importarla.'
+        );
+      }
       if (!pageRes.ok) throw new Error(`HTTP ${pageRes.status}`);
       const html = await pageRes.text();
 
