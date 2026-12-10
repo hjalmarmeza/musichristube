@@ -392,12 +392,7 @@ const server = http.createServer(async (req, res) => {
         throw new Error('No se encontraron canciones públicas en este enlace');
       }
 
-      // Queue imported tracks for 1-by-1 background caching
-      for (const t of finalTracks.slice(0, 25)) {
-        const q = `${t.title} ${t.artist} audio`;
-        if (!warmQueue.includes(q)) warmQueue.push(q);
-      }
-      processWarmQueue();
+      // Keep on-demand caching only (avoid bulk background downloads that trigger YouTube bot checks)
 
       res.writeHead(200, { 'Content-Type': 'application/json' });
       res.end(JSON.stringify({ name: playlistName, tracks: finalTracks }));

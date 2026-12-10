@@ -34,14 +34,20 @@ import { Playlist, TabId, Track } from './types';
 type LibrarySection = 'menu' | 'playlists' | 'artists' | 'albums' | 'songs';
 
 const FEATURED_POOLS = [
-  'top hits 2025',
-  'latin hits 2025',
-  'pop hits',
-  'urban latino',
-  'pop rock hits',
-  'reggaeton hits',
-  'electronic dance hits',
-  'r&b hits',
+  'latin pop 2025',
+  'pop hits 2025',
+  'reggaeton 2025',
+  'salsa hits',
+  'baladas en espanol',
+  'worship music',
+  'acoustic chill',
+  'rock en espanol',
+  'dance pop hits',
+  'r&b soul',
+  'indie pop',
+  'jazz relax',
+  'cumbia hits',
+  'musica cristiana',
 ];
 
 const EDITORIAL_COLORS = [
@@ -219,19 +225,6 @@ export default function App() {
   }, [playlists]);
 
   useEffect(() => {
-    if (!selectedPlaylistId) return;
-    const pl = playlists.find((p) => p.id === selectedPlaylistId);
-    if (!pl || pl.tracks.length === 0) return;
-    fetch(`${ORACLE_AUDIO_BRIDGE}/warm-playlist`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        queries: pl.tracks.slice(0, 20).map((t) => `${t.title} ${t.artist} audio`),
-      }),
-    }).catch(() => {});
-  }, [selectedPlaylistId]);
-
-  useEffect(() => {
     const shareId = new URLSearchParams(window.location.search).get('playlist');
     if (shareId) {
       fetch(`${ORACLE_AUDIO_BRIDGE}/share-playlist?id=${encodeURIComponent(shareId)}`)
@@ -252,17 +245,33 @@ export default function App() {
         .catch(() => {});
     }
 
-    const pick1 =
-      FEATURED_POOLS[Math.floor(Math.random() * FEATURED_POOLS.length)];
-    const pick2 =
-      FEATURED_POOLS[Math.floor(Math.random() * FEATURED_POOLS.length)];
-    searchItunes(pick1)
-      .then((tracks) => {
-        if (tracks.length > 0) setFeaturedTracks(tracks.slice(0, 6));
-      })
-      .catch(() => {});
+    const TWO_HOURS = 2 * 60 * 60 * 1000;
+    try {
+      const saved = JSON.parse(localStorage.getItem('mct_featured_cache') || 'null');
+      if (saved && Date.now() - saved.ts < TWO_HOURS && Array.isArray(saved.tracks) && saved.tracks.length > 0) {
+        setFeaturedTracks(saved.tracks);
+      } else {
+        const prevPool = saved?.pool || '';
+        const candidates = FEATURED_POOLS.filter((p) => p !== prevPool);
+        const pick1 = candidates[Math.floor(Math.random() * candidates.length)];
+        searchItunes(pick1)
+          .then((tracks) => {
+            if (tracks.length > 0) {
+              const shuffled = [...tracks].sort(() => Math.random() - 0.5).slice(0, 6);
+              setFeaturedTracks(shuffled);
+              localStorage.setItem(
+                'mct_featured_cache',
+                JSON.stringify({ ts: Date.now(), pool: pick1, tracks: shuffled })
+              );
+            }
+          })
+          .catch(() => {});
+      }
+    } catch {}
+
+    const pick2 = FEATURED_POOLS[Math.floor(Math.random() * FEATURED_POOLS.length)];
     searchItunes(pick2)
-      .then((tracks) => setHomeTracks(tracks.slice(0, 10)))
+      .then((tracks) => setHomeTracks([...tracks].sort(() => Math.random() - 0.5).slice(0, 10)))
       .catch(() => {});
   }, []);
 
@@ -438,25 +447,23 @@ export default function App() {
   };
 
   const createPlaylist = () => {
-    const name = window.prompt('Nombre de la nueva playlist:');
+    const name = window.prompt('Nombre de la nueva playlist (o pega un enlace de Apple Music):');
     if (!name || !name.trim()) return;
+    if (name.trim().includes('music.apple.com')) {
+      importApplePlaylistUrl(name.trim());
+      return;
+    }
     setPlaylists((prev) => [
       { id: Date.now().toString(), name: name.trim(), tracks: [] },
       ...prev,
     ]);
   };
 
-  const importApplePlaylist = async () => {
-    const url = window.prompt(
-      'Pega el enlace de compartir de tu playlist de Apple Music:'
-    );
-    if (!url || !url.trim()) return;
+  const importApplePlaylistUrl = async (rawUrl: string) => {
     setImportingApple(true);
     try {
       const res = await fetch(
-        `${ORACLE_AUDIO_BRIDGE}/import-apple?url=${encodeURIComponent(
-          url.trim()
-        )}`
+        `${ORACLE_AUDIO_BRIDGE}/import-apple?url=${encodeURIComponent(rawUrl)}`
       );
       const data = await res.json();
       if (!res.ok) throw new Error(data.error || 'No se pudo importar');
@@ -476,6 +483,14 @@ export default function App() {
     } finally {
       setImportingApple(false);
     }
+  };
+
+  const importApplePlaylist = async () => {
+    const url = window.prompt(
+      'Pega el enlace de compartir de tu playlist de Apple Music:'
+    );
+    if (!url || !url.trim()) return;
+    await importApplePlaylistUrl(url.trim());
   };
 
   const sharePlaylist = async (pl: Playlist) => {
