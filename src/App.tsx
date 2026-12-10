@@ -219,8 +219,18 @@ export default function App() {
   const [currentTime, setCurrentTime] = useState(0);
   const [duration, setDuration] = useState(0);
 
-  const audioRef = useRef<HTMLAudioElement | null>(null);
+  const deckARef = useRef<HTMLAudioElement | null>(null);
+  const deckBRef = useRef<HTMLAudioElement | null>(null);
+  const activeDeckRef = useRef<'A' | 'B'>('A');
+  const crossfadingRef = useRef<boolean>(false);
+  const crossfadeTimerRef = useRef<number | null>(null);
+  const alreadyPlayingIdRef = useRef<string | null>(null);
   const currentTrack = currentIndex >= 0 ? queue[currentIndex] : null;
+
+  const getActiveAudio = () =>
+    activeDeckRef.current === 'A' ? deckARef.current : deckBRef.current;
+  const getStandbyAudio = () =>
+    activeDeckRef.current === 'A' ? deckBRef.current : deckARef.current;
 
   useEffect(() => {
     localStorage.setItem('mct_favorites', JSON.stringify(favorites));
@@ -311,40 +321,77 @@ export default function App() {
     return () => clearTimeout(timer);
   }, [query, tab]);
 
+  const clearCrossfade = () => {
+    if (crossfadeTimerRef.current !== null) {
+      clearInterval(crossfadeTimerRef.current);
+      crossfadeTimerRef.current = null;
+    }
+    crossfadingRef.current = false;
+  };
+
   useEffect(() => {
-    if (!currentTrack || !audioRef.current) return;
+    const activeAudio = getActiveAudio();
+    if (!currentTrack || !activeAudio) return;
     let cancelled = false;
     const queryStr = `${currentTrack.title} ${currentTrack.artist} audio`;
     const streamUrl = `${ORACLE_AUDIO_BRIDGE}/stream?q=${encodeURIComponent(
       queryStr
     )}`;
 
-    setIsBuffering(true);
-    setIsPlaying(false);
+    // Pre-warm next track in queue so 7s crossfade is instant
+    if (queue.length > 1) {
+      const nextTrack = queue[(currentIndex + 1) % queue.length];
+      if (nextTrack) {
+        const nextQ = `${nextTrack.title} ${nextTrack.artist} audio`;
+        fetch(
+          `${ORACLE_AUDIO_BRIDGE}/prepare-sync?q=${encodeURIComponent(nextQ)}`,
+          { signal: AbortSignal.timeout(48000) }
+        ).catch(() => {});
+      }
+    }
 
-    fetch(
-      `${ORACLE_AUDIO_BRIDGE}/prepare-sync?q=${encodeURIComponent(queryStr)}`,
-      { signal: AbortSignal.timeout(48000) }
-    )
-      .then((r) => (r.ok ? r.json() : null))
-      .then((data) => {
-        if (cancelled || !audioRef.current) return;
-        if (!data?.ready) {
-          setIsBuffering(false);
-          return;
-        }
-        audioRef.current.src = streamUrl;
-        audioRef.current
-          .play()
-          .then(() => {
-            setIsPlaying(true);
+    if (alreadyPlayingIdRef.current === currentTrack.id) {
+      alreadyPlayingIdRef.current = null;
+      setIsBuffering(false);
+      setIsPlaying(true);
+    } else {
+      clearCrossfade();
+      const standby = getStandbyAudio();
+      if (standby) {
+        standby.pause();
+        standby.volume = 0;
+      }
+      activeAudio.volume = 1;
+      activeAudio.pause();
+      setIsBuffering(true);
+      setIsPlaying(false);
+
+      fetch(
+        `${ORACLE_AUDIO_BRIDGE}/prepare-sync?q=${encodeURIComponent(queryStr)}`,
+        { signal: AbortSignal.timeout(48000) }
+      )
+        .then((r) => (r.ok ? r.json() : null))
+        .then((data) => {
+          const targetAudio = getActiveAudio();
+          if (cancelled || !targetAudio) return;
+          if (!data?.ready) {
             setIsBuffering(false);
-          })
-          .catch(() => setIsBuffering(false));
-      })
-      .catch(() => {
-        setIsBuffering(false);
-      });
+            return;
+          }
+          targetAudio.src = streamUrl;
+          targetAudio.volume = 1;
+          targetAudio
+            .play()
+            .then(() => {
+              setIsPlaying(true);
+              setIsBuffering(false);
+            })
+            .catch(() => setIsBuffering(false));
+        })
+        .catch(() => {
+          setIsBuffering(false);
+        });
+    }
 
     if ('mediaSession' in navigator) {
       navigator.mediaSession.metadata = new MediaMetadata({
@@ -354,17 +401,18 @@ export default function App() {
         artwork: [{ src: currentTrack.artwork, sizes: '512x512', type: 'image/jpeg' }],
       });
       navigator.mediaSession.setActionHandler('play', () => {
-        audioRef.current?.play().then(() => setIsPlaying(true)).catch(() => {});
+        getActiveAudio()?.play().then(() => setIsPlaying(true)).catch(() => {});
       });
       navigator.mediaSession.setActionHandler('pause', () => {
-        audioRef.current?.pause();
+        getActiveAudio()?.pause();
         setIsPlaying(false);
       });
       navigator.mediaSession.setActionHandler('previoustrack', () => playPrev());
       navigator.mediaSession.setActionHandler('nexttrack', () => playNext());
       navigator.mediaSession.setActionHandler('seekto', (details) => {
-        if (audioRef.current && typeof details.seekTime === 'number') {
-          audioRef.current.currentTime = details.seekTime;
+        const a = getActiveAudio();
+        if (a && typeof details.seekTime === 'number') {
+          a.currentTime = details.seekTime;
           setCurrentTime(details.seekTime);
         }
       });
@@ -381,11 +429,56 @@ export default function App() {
     }
   }, [isPlaying]);
 
+  const startCrossfadeToNext = () => {
+    if (crossfadingRef.current || queue.length <= 1) return;
+    const active = getActiveAudio();
+    const standby = getStandbyAudio();
+    if (!active || !standby) return;
+
+    const nextIdx = (currentIndex + 1) % queue.length;
+    const nextTrack = queue[nextIdx];
+    if (!nextTrack) return;
+
+    crossfadingRef.current = true;
+    const nextQ = `${nextTrack.title} ${nextTrack.artist} audio`;
+    standby.src = `${ORACLE_AUDIO_BRIDGE}/stream?q=${encodeURIComponent(nextQ)}`;
+    standby.volume = 0;
+    standby.play().catch(() => {});
+
+    const steps = 35; // 7 seconds at 200ms per step
+    let step = 0;
+    crossfadeTimerRef.current = window.setInterval(() => {
+      step += 1;
+      const ratio = Math.min(1, step / steps);
+      try {
+        standby.volume = ratio;
+        active.volume = Math.max(0, 1 - ratio);
+      } catch {}
+
+      if (step >= steps) {
+        clearCrossfade();
+        active.pause();
+        active.volume = 1;
+        standby.volume = 1;
+        activeDeckRef.current = activeDeckRef.current === 'A' ? 'B' : 'A';
+        alreadyPlayingIdRef.current = nextTrack.id;
+        setCurrentIndex(nextIdx);
+        setRecent((prev) =>
+          [nextTrack, ...prev.filter((t) => t.id !== nextTrack.id)].slice(0, 15)
+        );
+      }
+    }, 200);
+  };
+
   const playTrack = (track: Track, list: Track[]) => {
-    if (audioRef.current) {
-      audioRef.current.src = SILENT_WAV;
-      audioRef.current.play().catch(() => {});
-    }
+    clearCrossfade();
+    alreadyPlayingIdRef.current = null;
+    [deckARef.current, deckBRef.current].forEach((el) => {
+      if (el) {
+        el.src = SILENT_WAV;
+        el.play().catch(() => {});
+      }
+    });
     const idx = list.findIndex((t) => t.id === track.id);
     setQueue(list);
     setCurrentIndex(idx >= 0 ? idx : 0);
@@ -395,7 +488,7 @@ export default function App() {
   };
 
   const togglePlay = () => {
-    const audio = audioRef.current;
+    const audio = getActiveAudio();
     if (!audio || !currentTrack) return;
     if (isPlaying) {
       audio.pause();
@@ -650,22 +743,55 @@ export default function App() {
 
   return (
     <div className="app-shell">
-      <audio
-        ref={audioRef}
-        onTimeUpdate={(e) => setCurrentTime(e.currentTarget.currentTime)}
-        onLoadedMetadata={(e) => setDuration(e.currentTarget.duration)}
-        onWaiting={() => setIsBuffering(true)}
-        onCanPlay={() => setIsBuffering(false)}
-        onPlaying={() => {
-          setIsBuffering(false);
-          setIsPlaying(true);
-        }}
-        onEnded={playNext}
-        onError={() => {
-          setIsBuffering(false);
-          setIsPlaying(false);
-        }}
-      />
+      {(['A', 'B'] as const).map((slot) => (
+        <audio
+          key={slot}
+          ref={slot === 'A' ? deckARef : deckBRef}
+          onTimeUpdate={(e) => {
+            if (activeDeckRef.current !== slot) return;
+            const cur = e.currentTarget.currentTime;
+            const dur = e.currentTarget.duration;
+            setCurrentTime(cur);
+            if (
+              queue.length > 1 &&
+              !crossfadingRef.current &&
+              Number.isFinite(dur) &&
+              dur > 15 &&
+              dur - cur <= 7
+            ) {
+              startCrossfadeToNext();
+            }
+          }}
+          onLoadedMetadata={(e) => {
+            if (activeDeckRef.current === slot) {
+              setDuration(e.currentTarget.duration);
+            }
+          }}
+          onWaiting={() => {
+            if (activeDeckRef.current === slot) setIsBuffering(true);
+          }}
+          onCanPlay={() => {
+            if (activeDeckRef.current === slot) setIsBuffering(false);
+          }}
+          onPlaying={() => {
+            if (activeDeckRef.current === slot) {
+              setIsBuffering(false);
+              setIsPlaying(true);
+            }
+          }}
+          onEnded={() => {
+            if (activeDeckRef.current === slot && !crossfadingRef.current) {
+              playNext();
+            }
+          }}
+          onError={() => {
+            if (activeDeckRef.current === slot) {
+              setIsBuffering(false);
+              setIsPlaying(false);
+            }
+          }}
+        />
+      ))}
 
       {tab === 'home' && (
         <>
@@ -1600,7 +1726,8 @@ export default function App() {
             value={currentTime}
             onChange={(e) => {
               const t = Number(e.target.value);
-              if (audioRef.current) audioRef.current.currentTime = t;
+              const a = getActiveAudio();
+              if (a) a.currentTime = t;
               setCurrentTime(t);
             }}
           />
