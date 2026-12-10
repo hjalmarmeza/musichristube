@@ -1,5 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import {
+  ArrowDown,
+  ArrowUp,
   ChevronDown,
   ChevronLeft,
   ChevronRight,
@@ -11,14 +13,18 @@ import {
   ListMusic,
   Loader2,
   Mic2,
+  MoreHorizontal,
   Music,
   Pause,
+  Pencil,
   Play,
   Plus,
   Radio,
   Search,
+  Shuffle,
   SkipBack,
   SkipForward,
+  Trash2,
 } from 'lucide-react';
 import { Playlist, TabId, Track } from './types';
 
@@ -149,6 +155,9 @@ export default function App() {
   const [tab, setTab] = useState<TabId>('home');
   const [libSection, setLibSection] = useState<LibrarySection>('menu');
   const [selectedPlaylistId, setSelectedPlaylistId] = useState<string | null>(null);
+  const [playlistFilter, setPlaylistFilter] = useState('');
+  const [editingPlaylist, setEditingPlaylist] = useState(false);
+  const [playlistMenuOpen, setPlaylistMenuOpen] = useState(false);
   const [importingApple, setImportingApple] = useState(false);
   const [query, setQuery] = useState('');
   const [searchResults, setSearchResults] = useState<Track[]>([]);
@@ -386,6 +395,50 @@ export default function App() {
     } finally {
       setImportingApple(false);
     }
+  };
+
+  const renamePlaylist = (playlistId: string, currentName: string) => {
+    const next = window.prompt('Nuevo nombre de la playlist:', currentName);
+    if (!next || !next.trim()) return;
+    setPlaylists((prev) =>
+      prev.map((p) => (p.id === playlistId ? { ...p, name: next.trim() } : p))
+    );
+  };
+
+  const deletePlaylist = (playlistId: string, name: string) => {
+    if (!window.confirm(`¿Eliminar la playlist "${name}"?`)) return;
+    setPlaylists((prev) => prev.filter((p) => p.id !== playlistId));
+    setSelectedPlaylistId(null);
+    setEditingPlaylist(false);
+    setPlaylistMenuOpen(false);
+  };
+
+  const removeTrackFromPlaylist = (playlistId: string, trackId: string) => {
+    setPlaylists((prev) =>
+      prev.map((p) =>
+        p.id === playlistId
+          ? { ...p, tracks: p.tracks.filter((t) => t.id !== trackId) }
+          : p
+      )
+    );
+  };
+
+  const moveTrackInPlaylist = (
+    playlistId: string,
+    index: number,
+    direction: -1 | 1
+  ) => {
+    setPlaylists((prev) =>
+      prev.map((p) => {
+        if (p.id !== playlistId) return p;
+        const target = index + direction;
+        if (target < 0 || target >= p.tracks.length) return p;
+        const copy = [...p.tracks];
+        const [item] = copy.splice(index, 1);
+        copy.splice(target, 0, item);
+        return { ...p, tracks: copy };
+      })
+    );
   };
 
   const addTrackToPlaylist = (track: Track) => {
@@ -717,6 +770,8 @@ export default function App() {
                   onClick={() => {
                     if (selectedPlaylistId) {
                       setSelectedPlaylistId(null);
+                      setEditingPlaylist(false);
+                      setPlaylistMenuOpen(false);
                     } else {
                       setLibSection('menu');
                     }
@@ -726,7 +781,7 @@ export default function App() {
                   {selectedPlaylistId ? 'Playlists' : 'Biblioteca'}
                 </button>
                 {libSection === 'playlists' && !selectedPlaylistId && (
-                  <div style={{ display: 'flex', gap: 8 }}>
+                  <div style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
                     <button
                       className="pill-btn"
                       onClick={importApplePlaylist}
@@ -734,58 +789,123 @@ export default function App() {
                     >
                       {importingApple ? 'Importando...' : 'Apple Music'}
                     </button>
-                    <button className="pill-btn" onClick={createPlaylist}>
-                      <Plus size={14} style={{ verticalAlign: '-2px' }} /> Nueva
+                    <button
+                      className="pill-btn"
+                      onClick={createPlaylist}
+                      aria-label="Nueva playlist"
+                      style={{ width: 34, height: 34, padding: 0, display: 'flex', alignItems: 'center', justifyContent: 'center' }}
+                    >
+                      <Plus size={18} />
                     </button>
                   </div>
+                )}
+                {libSection === 'playlists' && selectedPlaylistId && (
+                  editingPlaylist ? (
+                    <button
+                      className="pill-btn"
+                      onClick={() => setEditingPlaylist(false)}
+                    >
+                      Listo
+                    </button>
+                  ) : (
+                    <button
+                      className="pill-btn"
+                      onClick={() => setPlaylistMenuOpen(true)}
+                      aria-label="Opciones de playlist"
+                      style={{ width: 34, height: 34, padding: 0, display: 'flex', alignItems: 'center', justifyContent: 'center' }}
+                    >
+                      <MoreHorizontal size={18} />
+                    </button>
+                  )
                 )}
               </div>
 
               {libSection === 'playlists' && (() => {
+                const renderCollage = (tracks: Track[], cls: string) => {
+                  const covers = tracks.slice(0, 4);
+                  if (covers.length === 0) {
+                    return (
+                      <div className={cls} style={{ display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
+                        <ListMusic size={cls === 'collage-lg' ? 56 : 24} color="#8e8e93" />
+                      </div>
+                    );
+                  }
+                  if (covers.length < 4) {
+                    return (
+                      <div className={cls} style={{ display: 'block' }}>
+                        <img src={covers[0].artwork} alt="" />
+                      </div>
+                    );
+                  }
+                  return (
+                    <div className={cls}>
+                      {covers.map((t, i) => (
+                        <img key={`${t.id}-${i}`} src={t.artwork} alt="" />
+                      ))}
+                    </div>
+                  );
+                };
+
                 const activePlaylist = playlists.find(
                   (p) => p.id === selectedPlaylistId
                 );
                 if (activePlaylist) {
+                  const playShuffled = () => {
+                    if (activePlaylist.tracks.length === 0) return;
+                    const shuffled = [...activePlaylist.tracks].sort(
+                      () => Math.random() - 0.5
+                    );
+                    playTrack(shuffled[0], shuffled);
+                  };
+
                   return (
                     <>
-                      <div
-                        style={{
-                          display: 'flex',
-                          alignItems: 'center',
-                          justifyContent: 'space-between',
-                          marginBottom: 14,
-                        }}
-                      >
-                        <h2 className="section-title" style={{ margin: 0 }}>
+                      <div className="playlist-hero">
+                        {renderCollage(activePlaylist.tracks, 'collage-lg')}
+                        <h2 className="section-title" style={{ fontSize: 24, marginBottom: 4 }}>
                           {activePlaylist.name}
                         </h2>
+                        <div style={{ color: 'var(--text-secondary)', fontSize: 13 }}>
+                          {activePlaylist.tracks.length} canciones
+                        </div>
                         {activePlaylist.tracks.length > 0 && (
-                          <button
-                            className="pill-btn"
-                            onClick={() =>
-                              playTrack(
-                                activePlaylist.tracks[0],
-                                activePlaylist.tracks
-                              )
-                            }
-                          >
-                            Reproducir
-                          </button>
+                          <div className="playlist-actions">
+                            <button
+                              className="btn-play-pill"
+                              onClick={() =>
+                                playTrack(
+                                  activePlaylist.tracks[0],
+                                  activePlaylist.tracks
+                                )
+                              }
+                            >
+                              <Play size={18} fill="currentColor" /> Reproducir
+                            </button>
+                            <button
+                              className="btn-shuffle-pill"
+                              onClick={playShuffled}
+                            >
+                              <Shuffle size={17} /> Aleatorio
+                            </button>
+                          </div>
                         )}
                       </div>
+
                       {activePlaylist.tracks.length === 0 ? (
-                        <p style={{ color: 'var(--text-secondary)' }}>
+                        <p style={{ color: 'var(--text-secondary)', textAlign: 'center' }}>
                           Esta playlist está vacía. Usa el botón + en Buscar para añadir canciones.
                         </p>
                       ) : (
                         <div className="track-list" style={{ margin: '0 -20px' }}>
-                          {activePlaylist.tracks.map((track) => (
+                          {activePlaylist.tracks.map((track, idx) => (
                             <div
-                              key={track.id}
+                              key={`${track.id}-${idx}`}
                               className="track-row"
-                              onClick={() =>
-                                playTrack(track, activePlaylist.tracks)
-                              }
+                              onClick={() => {
+                                if (!editingPlaylist) {
+                                  playTrack(track, activePlaylist.tracks);
+                                }
+                              }}
                             >
                               <img
                                 className="track-art"
@@ -804,47 +924,126 @@ export default function App() {
                                   {track.artist}
                                 </div>
                               </div>
+                              {editingPlaylist && (
+                                <div style={{ display: 'flex', gap: 2 }}>
+                                  <button
+                                    className="icon-btn"
+                                    onClick={(e) => {
+                                      e.stopPropagation();
+                                      moveTrackInPlaylist(activePlaylist.id, idx, -1);
+                                    }}
+                                    aria-label="Subir"
+                                  >
+                                    <ArrowUp size={16} />
+                                  </button>
+                                  <button
+                                    className="icon-btn"
+                                    onClick={(e) => {
+                                      e.stopPropagation();
+                                      moveTrackInPlaylist(activePlaylist.id, idx, 1);
+                                    }}
+                                    aria-label="Bajar"
+                                  >
+                                    <ArrowDown size={16} />
+                                  </button>
+                                  <button
+                                    className="icon-btn"
+                                    style={{ color: '#ff453a' }}
+                                    onClick={(e) => {
+                                      e.stopPropagation();
+                                      removeTrackFromPlaylist(activePlaylist.id, track.id);
+                                    }}
+                                    aria-label="Eliminar canción"
+                                  >
+                                    <Trash2 size={16} />
+                                  </button>
+                                </div>
+                              )}
                             </div>
                           ))}
+                        </div>
+                      )}
+
+                      {playlistMenuOpen && (
+                        <div
+                          className="menu-overlay"
+                          onClick={() => setPlaylistMenuOpen(false)}
+                        >
+                          <div
+                            className="menu-sheet"
+                            onClick={(e) => e.stopPropagation()}
+                          >
+                            <button
+                              className="menu-item"
+                              onClick={() => {
+                                setPlaylistMenuOpen(false);
+                                setEditingPlaylist(true);
+                              }}
+                            >
+                              <Pencil size={20} /> Editar canciones y orden
+                            </button>
+                            <button
+                              className="menu-item"
+                              onClick={() => {
+                                setPlaylistMenuOpen(false);
+                                renamePlaylist(activePlaylist.id, activePlaylist.name);
+                              }}
+                            >
+                              <ListMusic size={20} /> Renombrar playlist
+                            </button>
+                            <button
+                              className="menu-item danger"
+                              style={{ borderBottom: 'none' }}
+                              onClick={() =>
+                                deletePlaylist(activePlaylist.id, activePlaylist.name)
+                              }
+                            >
+                              <Trash2 size={20} /> Eliminar playlist
+                            </button>
+                          </div>
                         </div>
                       )}
                     </>
                   );
                 }
 
+                const filteredPlaylists = playlists.filter((p) =>
+                  p.name.toLowerCase().includes(playlistFilter.trim().toLowerCase())
+                );
+
                 return (
                   <>
-                    <h2 className="section-title">Playlists</h2>
-                    {playlists.length === 0 ? (
+                    <h2 className="page-title" style={{ marginBottom: 14 }}>Playlists</h2>
+                    <div className="search-box" style={{ margin: '0 0 14px' }}>
+                      <Search size={18} color="#98989f" />
+                      <input
+                        type="text"
+                        placeholder="Buscar playlist"
+                        value={playlistFilter}
+                        onChange={(e) => setPlaylistFilter(e.target.value)}
+                      />
+                    </div>
+                    {filteredPlaylists.length === 0 ? (
                       <p style={{ color: 'var(--text-secondary)' }}>
-                        Crea una playlist con "+ Nueva" o importa una desde "Apple Music".
+                        Crea una playlist con "+" o importa una desde "Apple Music".
                       </p>
                     ) : (
-                      playlists.map((pl) => (
+                      filteredPlaylists.map((pl) => (
                         <div
                           key={pl.id}
+                          className="playlist-row"
                           onClick={() => setSelectedPlaylistId(pl.id)}
-                          style={{
-                            padding: '14px 0',
-                            borderBottom: '0.5px solid var(--border)',
-                            display: 'flex',
-                            justifyContent: 'space-between',
-                            alignItems: 'center',
-                            cursor: 'pointer',
-                          }}
                         >
-                          <strong>{pl.name}</strong>
-                          <span
-                            style={{
-                              color: 'var(--text-secondary)',
-                              display: 'flex',
-                              alignItems: 'center',
-                              gap: 6,
-                            }}
-                          >
-                            {pl.tracks.length} canciones{' '}
-                            <ChevronRight size={16} />
-                          </span>
+                          {renderCollage(pl.tracks, 'collage-sm')}
+                          <div className="track-info">
+                            <div style={{ fontSize: 16, fontWeight: 600 }}>
+                              {pl.name}
+                            </div>
+                            <div className="track-artist">
+                              {pl.tracks.length} canciones
+                            </div>
+                          </div>
+                          <ChevronRight size={18} color="#636366" />
                         </div>
                       ))
                     )}
