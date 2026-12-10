@@ -253,8 +253,29 @@ export default function App() {
         album: currentTrack.album,
         artwork: [{ src: currentTrack.artwork, sizes: '512x512', type: 'image/jpeg' }],
       });
+      navigator.mediaSession.setActionHandler('play', () => {
+        audioRef.current?.play().then(() => setIsPlaying(true)).catch(() => {});
+      });
+      navigator.mediaSession.setActionHandler('pause', () => {
+        audioRef.current?.pause();
+        setIsPlaying(false);
+      });
+      navigator.mediaSession.setActionHandler('previoustrack', () => playPrev());
+      navigator.mediaSession.setActionHandler('nexttrack', () => playNext());
+      navigator.mediaSession.setActionHandler('seekto', (details) => {
+        if (audioRef.current && typeof details.seekTime === 'number') {
+          audioRef.current.currentTime = details.seekTime;
+          setCurrentTime(details.seekTime);
+        }
+      });
     }
   }, [currentTrack?.id]);
+
+  useEffect(() => {
+    if ('mediaSession' in navigator) {
+      navigator.mediaSession.playbackState = isPlaying ? 'playing' : 'paused';
+    }
+  }, [isPlaying]);
 
   const playTrack = (track: Track, list: Track[]) => {
     const idx = list.findIndex((t) => t.id === track.id);
