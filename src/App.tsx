@@ -21,6 +21,7 @@ import {
   Plus,
   Radio,
   Search,
+  Share,
   Shuffle,
   SkipBack,
   SkipForward,
@@ -227,6 +228,26 @@ export default function App() {
   }, [selectedPlaylistId]);
 
   useEffect(() => {
+    const shareId = new URLSearchParams(window.location.search).get('playlist');
+    if (shareId) {
+      fetch(`${ORACLE_AUDIO_BRIDGE}/share-playlist?id=${encodeURIComponent(shareId)}`)
+        .then((r) => (r.ok ? r.json() : null))
+        .then((data) => {
+          if (data?.name && Array.isArray(data.tracks)) {
+            const newId = `shared-${shareId}-${Date.now()}`;
+            setPlaylists((prev) => [
+              { id: newId, name: data.name, tracks: data.tracks },
+              ...prev,
+            ]);
+            setTab('library');
+            setLibSection('playlists');
+            setSelectedPlaylistId(newId);
+            window.history.replaceState({}, '', window.location.pathname);
+          }
+        })
+        .catch(() => {});
+    }
+
     const pick1 =
       FEATURED_POOLS[Math.floor(Math.random() * FEATURED_POOLS.length)];
     const pick2 =
@@ -407,6 +428,36 @@ export default function App() {
       window.alert(err?.message || 'Error al importar la playlist');
     } finally {
       setImportingApple(false);
+    }
+  };
+
+  const sharePlaylist = async (pl: Playlist) => {
+    try {
+      const res = await fetch(`${ORACLE_AUDIO_BRIDGE}/share-playlist`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ name: pl.name, tracks: pl.tracks }),
+      });
+      const data = await res.json();
+      if (!res.ok || !data.id) throw new Error('No se pudo generar el enlace');
+      const shareUrl = `https://hjalmarmeza.github.io/musichristube/?playlist=${data.id}`;
+
+      if (navigator.share) {
+        await navigator.share({
+          title: `${pl.name} · MusichrisTube`,
+          text: `Escucha mi playlist "${pl.name}" en MusichrisTube`,
+          url: shareUrl,
+        });
+      } else if (navigator.clipboard) {
+        await navigator.clipboard.writeText(shareUrl);
+        window.alert(`Enlace copiado:\n${shareUrl}`);
+      } else {
+        window.prompt('Copia este enlace para compartir:', shareUrl);
+      }
+    } catch (err: any) {
+      if (err?.name !== 'AbortError') {
+        window.alert(err?.message || 'No se pudo compartir la playlist');
+      }
     }
   };
 
@@ -986,6 +1037,15 @@ export default function App() {
                             className="menu-sheet"
                             onClick={(e) => e.stopPropagation()}
                           >
+                            <button
+                              className="menu-item"
+                              onClick={() => {
+                                setPlaylistMenuOpen(false);
+                                sharePlaylist(activePlaylist);
+                              }}
+                            >
+                              <Share size={20} /> Compartir playlist
+                            </button>
                             <button
                               className="menu-item"
                               onClick={() => {

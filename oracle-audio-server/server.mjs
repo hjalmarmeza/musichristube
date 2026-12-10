@@ -6,9 +6,11 @@ import {
   existsSync,
   mkdirSync,
   readdirSync,
+  readFileSync,
   statSync,
   unlinkSync,
   utimesSync,
+  writeFileSync,
 } from 'node:fs';
 import path from 'node:path';
 import { promisify } from 'node:util';
@@ -19,9 +21,11 @@ const PORT = Number(process.env.PORT || 3890);
 const YTDLP = '/home/ubuntu/musichristube-audio/yt-dlp';
 const COOKIES_PATH = '/home/ubuntu/musichristube-audio/cookies.txt';
 const CACHE_DIR = '/home/ubuntu/musichristube-audio/cache';
+const SHARES_DIR = '/home/ubuntu/musichristube-audio/shares';
 const MAX_CACHE_BYTES = Math.floor(2.5 * 1024 * 1024 * 1024); // 2.5 GB
 
 mkdirSync(CACHE_DIR, { recursive: true });
+mkdirSync(SHARES_DIR, { recursive: true });
 
 const inFlight = new Map();
 const warmQueue = [];
@@ -187,6 +191,51 @@ const server = http.createServer(async (req, res) => {
         limitMB: Math.round(MAX_CACHE_BYTES / (1024 * 1024)),
       })
     );
+    return;
+  }
+
+  if (urlObj.pathname === '/share-playlist' && req.method === 'POST') {
+    let body = '';
+    req.on('data', (chunk) => {
+      body += chunk;
+      if (body.length > 500000) req.destroy();
+    });
+    req.on('end', () => {
+      try {
+        const parsed = JSON.parse(body || '{}');
+        if (!parsed.name || !Array.isArray(parsed.tracks)) {
+          res.writeHead(400, { 'Content-Type': 'application/json' });
+          res.end(JSON.stringify({ error: 'Invalid playlist' }));
+          return;
+        }
+        const id = createHash('sha1')
+          .update(`${parsed.name}-${Date.now()}-${Math.random()}`)
+          .digest('hex')
+          .slice(0, 8);
+        writeFileSync(
+          path.join(SHARES_DIR, `${id}.json`),
+          JSON.stringify({ name: parsed.name, tracks: parsed.tracks })
+        );
+        res.writeHead(200, { 'Content-Type': 'application/json' });
+        res.end(JSON.stringify({ id }));
+      } catch {
+        res.writeHead(400, { 'Content-Type': 'application/json' });
+        res.end(JSON.stringify({ error: 'Invalid JSON' }));
+      }
+    });
+    return;
+  }
+
+  if (urlObj.pathname === '/share-playlist' && req.method === 'GET') {
+    const id = (urlObj.searchParams.get('id') || '').replace(/[^a-f0-9]/gi, '');
+    const filePath = path.join(SHARES_DIR, `${id}.json`);
+    if (!id || !existsSync(filePath)) {
+      res.writeHead(404, { 'Content-Type': 'application/json' });
+      res.end(JSON.stringify({ error: 'Playlist no encontrada' }));
+      return;
+    }
+    res.writeHead(200, { 'Content-Type': 'application/json' });
+    res.end(readFileSync(filePath, 'utf8'));
     return;
   }
 
