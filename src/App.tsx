@@ -195,7 +195,12 @@ export default function App() {
 
   const [playlists, setPlaylists] = useState<Playlist[]>(() => {
     try {
-      return JSON.parse(localStorage.getItem('mct_playlists') || '[]');
+      const parsed: Playlist[] = JSON.parse(
+        localStorage.getItem('mct_playlists') || '[]'
+      );
+      return parsed.filter(
+        (p) => !(p.name.startsWith('http') && p.tracks.length === 0)
+      );
     } catch {
       return [];
     }
@@ -297,17 +302,23 @@ export default function App() {
     )}`;
 
     setIsBuffering(true);
-    let previewStarted = false;
+    setIsPlaying(false);
+    audioRef.current.pause();
 
-    const previewTimer = setTimeout(() => {
-      if (cancelled || !currentTrack.previewUrl || !audioRef.current) return;
-      previewStarted = true;
+    const playFallbackPreview = () => {
+      if (cancelled || !currentTrack.previewUrl || !audioRef.current) {
+        setIsBuffering(false);
+        return;
+      }
       audioRef.current.src = currentTrack.previewUrl;
       audioRef.current
         .play()
-        .then(() => setIsPlaying(true))
-        .catch(() => setIsPlaying(false));
-    }, 350);
+        .then(() => {
+          setIsPlaying(true);
+          setIsBuffering(false);
+        })
+        .catch(() => setIsBuffering(false));
+    };
 
     fetch(
       `${ORACLE_AUDIO_BRIDGE}/prepare-sync?q=${encodeURIComponent(queryStr)}`,
@@ -315,21 +326,12 @@ export default function App() {
     )
       .then((r) => (r.ok ? r.json() : null))
       .then((data) => {
-        clearTimeout(previewTimer);
-        if (cancelled || !data?.ready || !audioRef.current) return;
-        const resumeAt = previewStarted ? audioRef.current.currentTime : 0;
-        audioRef.current.src = streamUrl;
-        if (resumeAt > 0.5) {
-          audioRef.current.addEventListener(
-            'loadedmetadata',
-            () => {
-              if (audioRef.current && resumeAt < audioRef.current.duration) {
-                audioRef.current.currentTime = resumeAt;
-              }
-            },
-            { once: true }
-          );
+        if (cancelled || !audioRef.current) return;
+        if (!data?.ready) {
+          playFallbackPreview();
+          return;
         }
+        audioRef.current.src = streamUrl;
         audioRef.current
           .play()
           .then(() => {
@@ -339,7 +341,7 @@ export default function App() {
           .catch(() => setIsBuffering(false));
       })
       .catch(() => {
-        setIsBuffering(false);
+        playFallbackPreview();
       });
 
     if ('mediaSession' in navigator) {
@@ -368,7 +370,6 @@ export default function App() {
 
     return () => {
       cancelled = true;
-      clearTimeout(previewTimer);
     };
   }, [currentTrack?.id]);
 
@@ -459,11 +460,13 @@ export default function App() {
     ]);
   };
 
-  const importApplePlaylistUrl = async (rawUrl: string) => {
+  const importApplePlaylistUrl = async (rawInput: string) => {
+    const urlMatch = rawInput.match(/https:\/\/music\.apple\.com\/[^\s]+/i);
+    const cleanUrl = urlMatch ? urlMatch[0] : rawInput.trim();
     setImportingApple(true);
     try {
       const res = await fetch(
-        `${ORACLE_AUDIO_BRIDGE}/import-apple?url=${encodeURIComponent(rawUrl)}`
+        `${ORACLE_AUDIO_BRIDGE}/import-apple?url=${encodeURIComponent(cleanUrl)}`
       );
       const data = await res.json();
       if (!res.ok) throw new Error(data.error || 'No se pudo importar');
