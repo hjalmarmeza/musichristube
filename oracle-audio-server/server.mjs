@@ -8,6 +8,7 @@ import {
   readdirSync,
   statSync,
   unlinkSync,
+  utimesSync,
 } from 'node:fs';
 import path from 'node:path';
 import { promisify } from 'node:util';
@@ -17,17 +18,30 @@ const execFileAsync = promisify(execFile);
 const PORT = Number(process.env.PORT || 3890);
 const YTDLP = '/home/ubuntu/musichristube-audio/yt-dlp';
 const COOKIES_PATH = '/home/ubuntu/musichristube-audio/cookies.txt';
-const CACHE_DIR = '/tmp/mct_cache';
-const MAX_CACHED_FILES = 60;
+const CACHE_DIR = '/home/ubuntu/musichristube-audio/cache';
+const MAX_CACHE_BYTES = Math.floor(2.5 * 1024 * 1024 * 1024); // 2.5 GB
 
 mkdirSync(CACHE_DIR, { recursive: true });
 
 const inFlight = new Map();
+const warmQueue = [];
+let warming = false;
+
+function normalizeKey(query) {
+  return query
+    .toLowerCase()
+    .replace(/\s+/g, ' ')
+    .trim();
+}
 
 function findCachedFile(hash) {
   for (const ext of ['m4a', 'mp4', 'webm', 'opus']) {
     const p = path.join(CACHE_DIR, `${hash}.${ext}`);
     if (existsSync(p)) {
+      try {
+        const now = new Date();
+        utimesSync(p, now, now);
+      } catch {}
       return { filePath: p, ext };
     }
   }
@@ -39,12 +53,18 @@ function pruneCacheIfNeeded() {
     const files = readdirSync(CACHE_DIR)
       .map((name) => {
         const full = path.join(CACHE_DIR, name);
-        return { full, mtimeMs: statSync(full).mtimeMs };
+        const st = statSync(full);
+        return { full, size: st.size, mtimeMs: st.mtimeMs };
       })
       .sort((a, b) => a.mtimeMs - b.mtimeMs);
-    while (files.length > MAX_CACHED_FILES) {
+
+    let totalBytes = files.reduce((sum, f) => sum + f.size, 0);
+    while (totalBytes > MAX_CACHE_BYTES && files.length > 0) {
       const oldest = files.shift();
-      if (oldest) unlinkSync(oldest.full);
+      if (oldest) {
+        unlinkSync(oldest.full);
+        totalBytes -= oldest.size;
+      }
     }
   } catch {
     // ignore cleanup errors
@@ -52,7 +72,7 @@ function pruneCacheIfNeeded() {
 }
 
 async function resolveAudioFile(query) {
-  const key = query.toLowerCase().trim();
+  const key = normalizeKey(query);
   const hash = createHash('sha1').update(key).digest('hex');
 
   const existing = findCachedFile(hash);
@@ -69,7 +89,7 @@ async function resolveAudioFile(query) {
       '--no-playlist',
       '--no-warnings',
       '-f',
-      'bestaudio[ext=m4a]/bestaudio/best',
+      'bestaudio[abr<=96][ext=m4a]/bestaudio[ext=m4a]/bestaudio/best',
       '-o',
       outTemplate,
       `ytsearch1:${query}`,
@@ -96,9 +116,31 @@ async function resolveAudioFile(query) {
   return promise;
 }
 
+async function processWarmQueue() {
+  if (warming) return;
+  warming = true;
+  while (warmQueue.length > 0) {
+    const q = warmQueue.shift();
+    if (!q) continue;
+    // Pause warming if a live user stream is currently downloading
+    if (inFlight.size > 0) {
+      warmQueue.unshift(q);
+      await new Promise((r) => setTimeout(r, 2000));
+      continue;
+    }
+    try {
+      await resolveAudioFile(q);
+    } catch {
+      // skip failed track
+    }
+    await new Promise((r) => setTimeout(r, 1500));
+  }
+  warming = false;
+}
+
 function setCors(res) {
   res.setHeader('Access-Control-Allow-Origin', '*');
-  res.setHeader('Access-Control-Allow-Methods', 'GET, HEAD, OPTIONS');
+  res.setHeader('Access-Control-Allow-Methods', 'GET, POST, HEAD, OPTIONS');
   res.setHeader('Access-Control-Allow-Headers', 'Range, Content-Type');
   res.setHeader(
     'Access-Control-Expose-Headers',
@@ -125,13 +167,52 @@ const server = http.createServer(async (req, res) => {
   const urlObj = new URL(req.url || '/', `http://localhost:${PORT}`);
 
   if (urlObj.pathname === '/health') {
+    let usedBytes = 0;
+    let fileCount = 0;
+    try {
+      const names = readdirSync(CACHE_DIR);
+      fileCount = names.length;
+      usedBytes = names.reduce(
+        (acc, n) => acc + statSync(path.join(CACHE_DIR, n)).size,
+        0
+      );
+    } catch {}
     res.writeHead(200, { 'Content-Type': 'application/json' });
     res.end(
       JSON.stringify({
         ok: true,
         hasCookies: existsSync(COOKIES_PATH),
+        cachedTracks: fileCount,
+        usedMB: Math.round((usedBytes / (1024 * 1024)) * 10) / 10,
+        limitMB: Math.round(MAX_CACHE_BYTES / (1024 * 1024)),
       })
     );
+    return;
+  }
+
+  if (urlObj.pathname === '/warm-playlist' && req.method === 'POST') {
+    let body = '';
+    req.on('data', (chunk) => {
+      body += chunk;
+      if (body.length > 200000) req.destroy();
+    });
+    req.on('end', () => {
+      try {
+        const parsed = JSON.parse(body || '{}');
+        const queries = Array.isArray(parsed.queries) ? parsed.queries : [];
+        for (const q of queries.slice(0, 50)) {
+          if (typeof q === 'string' && q.trim() && !warmQueue.includes(q.trim())) {
+            warmQueue.push(q.trim());
+          }
+        }
+        processWarmQueue();
+        res.writeHead(202, { 'Content-Type': 'application/json' });
+        res.end(JSON.stringify({ queued: warmQueue.length }));
+      } catch {
+        res.writeHead(400, { 'Content-Type': 'application/json' });
+        res.end(JSON.stringify({ error: 'Invalid JSON' }));
+      }
+    });
     return;
   }
 
@@ -189,8 +270,27 @@ const server = http.createServer(async (req, res) => {
               }
             }
           }
-        } catch {
-          // skip invalid json
+        } catch {}
+      }
+
+      if (trackIds.length === 0) {
+        for (const m of html.matchAll(
+          /<meta\s+property="music:song"\s+content="([^"]+)"/gi
+        )) {
+          const idMatch = m[1].match(/\/(\d+)(?:\?|$)/);
+          if (idMatch && !trackIds.includes(idMatch[1])) {
+            trackIds.push(idMatch[1]);
+          }
+        }
+      }
+
+      if (trackIds.length === 0) {
+        for (const m of html.matchAll(
+          /https:\/\/music\.apple\.com\/[a-z-]+\/song\/[^"'\\]+\/(\d+)/gi
+        )) {
+          if (!trackIds.includes(m[1])) {
+            trackIds.push(m[1]);
+          }
         }
       }
 
@@ -221,6 +321,13 @@ const server = http.createServer(async (req, res) => {
       if (finalTracks.length === 0) {
         throw new Error('No se encontraron canciones públicas en este enlace');
       }
+
+      // Queue imported tracks for 1-by-1 background caching
+      for (const t of finalTracks.slice(0, 25)) {
+        const q = `${t.title} ${t.artist} audio`;
+        if (!warmQueue.includes(q)) warmQueue.push(q);
+      }
+      processWarmQueue();
 
       res.writeHead(200, { 'Content-Type': 'application/json' });
       res.end(JSON.stringify({ name: playlistName, tracks: finalTracks }));

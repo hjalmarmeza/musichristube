@@ -214,6 +214,19 @@ export default function App() {
   }, [playlists]);
 
   useEffect(() => {
+    if (!selectedPlaylistId) return;
+    const pl = playlists.find((p) => p.id === selectedPlaylistId);
+    if (!pl || pl.tracks.length === 0) return;
+    fetch(`${ORACLE_AUDIO_BRIDGE}/warm-playlist`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        queries: pl.tracks.slice(0, 20).map((t) => `${t.title} ${t.artist} audio`),
+      }),
+    }).catch(() => {});
+  }, [selectedPlaylistId]);
+
+  useEffect(() => {
     const pick1 =
       FEATURED_POOLS[Math.floor(Math.random() * FEATURED_POOLS.length)];
     const pick2 =
