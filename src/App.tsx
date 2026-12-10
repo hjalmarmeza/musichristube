@@ -86,6 +86,9 @@ const FALLBACK_TRACKS: Track[] = [
 const ORACLE_AUDIO_BRIDGE =
   'https://ricky-numerical-provisions-alpha.trycloudflare.com';
 
+const SILENT_WAV =
+  'data:audio/wav;base64,UklGRigAAABXQVZFZm10IBIAAAABAAEARKwAAIhYAQACABAAAABkYXRhAgAAAAEA';
+
 function formatTime(seconds: number): string {
   if (!Number.isFinite(seconds) || seconds < 0) return '0:00';
   const m = Math.floor(seconds / 60);
@@ -304,22 +307,6 @@ export default function App() {
 
     setIsBuffering(true);
     setIsPlaying(false);
-    audioRef.current.pause();
-
-    const playFallbackPreview = () => {
-      if (cancelled || !currentTrack.previewUrl || !audioRef.current) {
-        setIsBuffering(false);
-        return;
-      }
-      audioRef.current.src = currentTrack.previewUrl;
-      audioRef.current
-        .play()
-        .then(() => {
-          setIsPlaying(true);
-          setIsBuffering(false);
-        })
-        .catch(() => setIsBuffering(false));
-    };
 
     fetch(
       `${ORACLE_AUDIO_BRIDGE}/prepare-sync?q=${encodeURIComponent(queryStr)}`,
@@ -329,7 +316,7 @@ export default function App() {
       .then((data) => {
         if (cancelled || !audioRef.current) return;
         if (!data?.ready) {
-          playFallbackPreview();
+          setIsBuffering(false);
           return;
         }
         audioRef.current.src = streamUrl;
@@ -342,7 +329,7 @@ export default function App() {
           .catch(() => setIsBuffering(false));
       })
       .catch(() => {
-        playFallbackPreview();
+        setIsBuffering(false);
       });
 
     if ('mediaSession' in navigator) {
@@ -381,6 +368,10 @@ export default function App() {
   }, [isPlaying]);
 
   const playTrack = (track: Track, list: Track[]) => {
+    if (audioRef.current) {
+      audioRef.current.src = SILENT_WAV;
+      audioRef.current.play().catch(() => {});
+    }
     const idx = list.findIndex((t) => t.id === track.id);
     setQueue(list);
     setCurrentIndex(idx >= 0 ? idx : 0);
@@ -658,17 +649,7 @@ export default function App() {
         onEnded={playNext}
         onError={() => {
           setIsBuffering(false);
-          if (
-            currentTrack?.previewUrl &&
-            audioRef.current &&
-            audioRef.current.src !== currentTrack.previewUrl
-          ) {
-            audioRef.current.src = currentTrack.previewUrl;
-            audioRef.current
-              .play()
-              .then(() => setIsPlaying(true))
-              .catch(() => setIsPlaying(false));
-          }
+          setIsPlaying(false);
         }}
       />
 
