@@ -538,3 +538,13 @@ body {
   color: var(--text-secondary);
   font-size: 15px;
 }
+
+@keyframes spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+.spin {
+  animation: spin 0.9s linear infinite;
+}

@@ -9,6 +9,7 @@ import {
   Home,
   Library,
   ListMusic,
+  Loader2,
   Mic2,
   Music,
   Pause,
@@ -181,6 +182,7 @@ export default function App() {
   const [queue, setQueue] = useState<Track[]>([]);
   const [currentIndex, setCurrentIndex] = useState<number>(-1);
   const [isPlaying, setIsPlaying] = useState(false);
+  const [isBuffering, setIsBuffering] = useState(false);
   const [fullPlayerOpen, setFullPlayerOpen] = useState(false);
   const [currentTime, setCurrentTime] = useState(0);
   const [duration, setDuration] = useState(0);
@@ -207,7 +209,17 @@ export default function App() {
       FEATURED_POOLS[Math.floor(Math.random() * FEATURED_POOLS.length)];
     searchItunes(pick1)
       .then((tracks) => {
-        if (tracks.length > 0) setFeaturedTracks(tracks.slice(0, 6));
+        if (tracks.length > 0) {
+          const top = tracks.slice(0, 6);
+          setFeaturedTracks(top);
+          top.slice(0, 2).forEach((t) => {
+            fetch(
+              `${ORACLE_AUDIO_BRIDGE}/prepare?q=${encodeURIComponent(
+                `${t.title} ${t.artist} audio`
+              )}`
+            ).catch(() => {});
+          });
+        }
       })
       .catch(() => {});
     searchItunes(pick2)
@@ -234,11 +246,26 @@ export default function App() {
     const streamUrl = `${ORACLE_AUDIO_BRIDGE}/stream?q=${encodeURIComponent(
       `${currentTrack.title} ${currentTrack.artist} audio`
     )}`;
+    setIsBuffering(true);
     audio.src = streamUrl;
     audio
       .play()
       .then(() => setIsPlaying(true))
-      .catch(() => setIsPlaying(false));
+      .catch(() => {
+        setIsPlaying(false);
+        setIsBuffering(false);
+      });
+
+    if (queue.length > 1) {
+      const nextTrack = queue[(currentIndex + 1) % queue.length];
+      if (nextTrack) {
+        fetch(
+          `${ORACLE_AUDIO_BRIDGE}/prepare?q=${encodeURIComponent(
+            `${nextTrack.title} ${nextTrack.artist} audio`
+          )}`
+        ).catch(() => {});
+      }
+    }
 
     if ('mediaSession' in navigator) {
       navigator.mediaSession.metadata = new MediaMetadata({
@@ -341,8 +368,15 @@ export default function App() {
         ref={audioRef}
         onTimeUpdate={(e) => setCurrentTime(e.currentTarget.currentTime)}
         onLoadedMetadata={(e) => setDuration(e.currentTarget.duration)}
+        onWaiting={() => setIsBuffering(true)}
+        onCanPlay={() => setIsBuffering(false)}
+        onPlaying={() => {
+          setIsBuffering(false);
+          setIsPlaying(true);
+        }}
         onEnded={playNext}
         onError={() => {
+          setIsBuffering(false);
           if (
             currentTrack?.previewUrl &&
             audioRef.current &&
@@ -826,7 +860,13 @@ export default function App() {
             }}
             aria-label="Reproducir o pausar"
           >
-            {isPlaying ? <Pause size={20} /> : <Play size={20} />}
+            {isBuffering ? (
+              <Loader2 size={20} className="spin" />
+            ) : isPlaying ? (
+              <Pause size={20} />
+            ) : (
+              <Play size={20} />
+            )}
           </button>
           <button
             className="icon-btn"
@@ -926,7 +966,13 @@ export default function App() {
               <SkipBack size={32} />
             </button>
             <button className="play-btn-lg" onClick={togglePlay}>
-              {isPlaying ? <Pause size={30} /> : <Play size={30} />}
+              {isBuffering ? (
+                <Loader2 size={30} className="spin" />
+              ) : isPlaying ? (
+                <Pause size={30} />
+              ) : (
+                <Play size={30} />
+              )}
             </button>
             <button
               className="icon-btn"

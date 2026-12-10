@@ -6,7 +6,7 @@ import { promisify } from 'node:util';
 const execFileAsync = promisify(execFile);
 
 const PORT = Number(process.env.PORT || 3890);
-const YTDLP = '/home/ubuntu/musichristube-audio/venv/bin/yt-dlp';
+const YTDLP = '/home/ubuntu/musichristube-audio/yt-dlp';
 const COOKIES_PATH = '/home/ubuntu/musichristube-audio/cookies.txt';
 
 // Cache resolved YouTube audio URLs for 2 hours
@@ -19,13 +19,15 @@ async function resolveAudioStream(query) {
   if (hit && Date.now() < hit.expiresAt) return hit;
 
   const args = [
+    '--ignore-config',
     '--js-runtimes',
-    'node:/usr/bin/node',
-    '--dump-single-json',
+    'deno:/home/ubuntu/musichristube-audio/deno/bin/deno',
     '--no-playlist',
     '--no-warnings',
     '-f',
     'bestaudio[ext=m4a]/bestaudio',
+    '--print',
+    '%(ext)s\t%(duration)s\t%(url)s',
     `ytsearch1:${query}`,
   ];
 
@@ -35,17 +37,17 @@ async function resolveAudioStream(query) {
 
   const { stdout } = await execFileAsync(YTDLP, args, {
     timeout: 20000,
-    maxBuffer: 10 * 1024 * 1024,
+    maxBuffer: 2 * 1024 * 1024,
   });
 
-  const info = JSON.parse(stdout);
-  const entry = info.entries?.[0] || info;
-  if (!entry?.url) throw new Error('No audio URL found');
+  const line = stdout.trim().split('\n').pop() || '';
+  const [ext, dur, url] = line.split('\t');
+  if (!url || !url.startsWith('http')) throw new Error('No audio URL found');
 
   const resolved = {
-    url: entry.url,
-    contentType: entry.ext === 'm4a' ? 'audio/mp4' : 'audio/webm',
-    duration: Number(entry.duration || 0),
+    url,
+    contentType: ext === 'm4a' ? 'audio/mp4' : 'audio/webm',
+    duration: Number(dur || 0),
     expiresAt: Date.now() + CACHE_TTL_MS,
   };
   cache.set(key, resolved);
@@ -81,6 +83,16 @@ const server = http.createServer(async (req, res) => {
         hasCookies: existsSync(COOKIES_PATH),
       })
     );
+    return;
+  }
+
+  if (urlObj.pathname === '/prepare') {
+    const q = urlObj.searchParams.get('q');
+    if (q) {
+      resolveAudioStream(q).catch(() => {});
+    }
+    res.writeHead(202, { 'Content-Type': 'application/json' });
+    res.end(JSON.stringify({ queued: true }));
     return;
   }
 
