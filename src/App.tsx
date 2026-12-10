@@ -166,6 +166,7 @@ export default function App() {
   const [selectedPlaylistId, setSelectedPlaylistId] = useState<string | null>(null);
   const [playlistFilter, setPlaylistFilter] = useState('');
   const [editingPlaylist, setEditingPlaylist] = useState(false);
+  const [reorderingPlaylists, setReorderingPlaylists] = useState(false);
   const [playlistMenuOpen, setPlaylistMenuOpen] = useState(false);
   const [songMenuTrack, setSongMenuTrack] = useState<Track | null>(null);
   const [songMenuMode, setSongMenuMode] = useState<'actions' | 'playlists' | 'credits'>('actions');
@@ -552,6 +553,50 @@ export default function App() {
     );
   };
 
+  const movePlaylistOrder = (index: number, direction: -1 | 1) => {
+    setPlaylists((prev) => {
+      const target = index + direction;
+      if (target < 0 || target >= prev.length) return prev;
+      const copy = [...prev];
+      const [item] = copy.splice(index, 1);
+      copy.splice(target, 0, item);
+      return copy;
+    });
+  };
+
+  const exportBackup = () => {
+    const payload = JSON.stringify(
+      { playlists, favorites, exportedAt: new Date().toISOString() },
+      null,
+      2
+    );
+    const blob = new Blob([payload], { type: 'application/json' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = 'musichristube-backup.json';
+    a.click();
+    URL.revokeObjectURL(url);
+  };
+
+  const importBackup = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    const reader = new FileReader();
+    reader.onload = () => {
+      try {
+        const parsed = JSON.parse(String(reader.result || '{}'));
+        if (Array.isArray(parsed.playlists)) setPlaylists(parsed.playlists);
+        if (Array.isArray(parsed.favorites)) setFavorites(parsed.favorites);
+        window.alert('¡Copia de seguridad restaurada correctamente!');
+      } catch {
+        window.alert('El archivo de respaldo no es válido.');
+      }
+    };
+    reader.readAsText(file);
+    e.target.value = '';
+  };
+
   const moveTrackInPlaylist = (
     playlistId: string,
     index: number,
@@ -865,6 +910,27 @@ export default function App() {
                   </div>
                 )}
               </div>
+
+              <div className="section" style={{ paddingTop: 4 }}>
+                <h2 className="section-title">Copia de seguridad</h2>
+                <p style={{ color: 'var(--text-secondary)', fontSize: 13, marginTop: 0 }}>
+                  Guarda tus playlists y favoritas en Archivos de tu iPhone por si alguna vez borras el icono.
+                </p>
+                <div style={{ display: 'flex', gap: 10 }}>
+                  <button className="pill-btn" onClick={exportBackup}>
+                    Exportar copia
+                  </button>
+                  <label className="pill-btn" style={{ display: 'inline-flex', alignItems: 'center' }}>
+                    Importar copia
+                    <input
+                      type="file"
+                      accept="application/json,.json"
+                      onChange={importBackup}
+                      style={{ display: 'none' }}
+                    />
+                  </label>
+                </div>
+              </div>
             </>
           ) : (
             <div className="section">
@@ -893,6 +959,12 @@ export default function App() {
                 </button>
                 {libSection === 'playlists' && !selectedPlaylistId && (
                   <div style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
+                    <button
+                      className="pill-btn"
+                      onClick={() => setReorderingPlaylists((v) => !v)}
+                    >
+                      {reorderingPlaylists ? 'Listo' : 'Ordenar'}
+                    </button>
                     <button
                       className="pill-btn"
                       onClick={importApplePlaylist}
@@ -1148,11 +1220,13 @@ export default function App() {
                         Crea una playlist con "+" o importa una desde "Apple Music".
                       </p>
                     ) : (
-                      filteredPlaylists.map((pl) => (
+                      filteredPlaylists.map((pl, idx) => (
                         <div
                           key={pl.id}
                           className="playlist-row"
-                          onClick={() => setSelectedPlaylistId(pl.id)}
+                          onClick={() => {
+                            if (!reorderingPlaylists) setSelectedPlaylistId(pl.id);
+                          }}
                         >
                           {renderCollage(pl.tracks, 'collage-sm')}
                           <div className="track-info">
@@ -1163,7 +1237,32 @@ export default function App() {
                               {pl.tracks.length} canciones
                             </div>
                           </div>
-                          <ChevronRight size={18} color="#636366" />
+                          {reorderingPlaylists ? (
+                            <div style={{ display: 'flex', gap: 4 }}>
+                              <button
+                                className="icon-btn"
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  movePlaylistOrder(idx, -1);
+                                }}
+                                aria-label="Subir playlist"
+                              >
+                                <ArrowUp size={18} />
+                              </button>
+                              <button
+                                className="icon-btn"
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  movePlaylistOrder(idx, 1);
+                                }}
+                                aria-label="Bajar playlist"
+                              >
+                                <ArrowDown size={18} />
+                              </button>
+                            </div>
+                          ) : (
+                            <ChevronRight size={18} color="#636366" />
+                          )}
                         </div>
                       ))
                     )}
