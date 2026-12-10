@@ -209,17 +209,7 @@ export default function App() {
       FEATURED_POOLS[Math.floor(Math.random() * FEATURED_POOLS.length)];
     searchItunes(pick1)
       .then((tracks) => {
-        if (tracks.length > 0) {
-          const top = tracks.slice(0, 6);
-          setFeaturedTracks(top);
-          top.slice(0, 2).forEach((t) => {
-            fetch(
-              `${ORACLE_AUDIO_BRIDGE}/prepare?q=${encodeURIComponent(
-                `${t.title} ${t.artist} audio`
-              )}`
-            ).catch(() => {});
-          });
-        }
+        if (tracks.length > 0) setFeaturedTracks(tracks.slice(0, 6));
       })
       .catch(() => {});
     searchItunes(pick2)
@@ -255,17 +245,6 @@ export default function App() {
         setIsPlaying(false);
         setIsBuffering(false);
       });
-
-    if (queue.length > 1) {
-      const nextTrack = queue[(currentIndex + 1) % queue.length];
-      if (nextTrack) {
-        fetch(
-          `${ORACLE_AUDIO_BRIDGE}/prepare?q=${encodeURIComponent(
-            `${nextTrack.title} ${nextTrack.artist} audio`
-          )}`
-        ).catch(() => {});
-      }
-    }
 
     if ('mediaSession' in navigator) {
       navigator.mediaSession.metadata = new MediaMetadata({

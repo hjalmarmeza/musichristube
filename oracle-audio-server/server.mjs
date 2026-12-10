@@ -11,6 +11,7 @@ const COOKIES_PATH = '/home/ubuntu/musichristube-audio/cookies.txt';
 
 // Cache resolved YouTube audio URLs for 2 hours
 const cache = new Map();
+const inFlight = new Map();
 const CACHE_TTL_MS = 2 * 60 * 60 * 1000;
 
 async function resolveAudioStream(query) {
@@ -18,40 +19,49 @@ async function resolveAudioStream(query) {
   const hit = cache.get(key);
   if (hit && Date.now() < hit.expiresAt) return hit;
 
-  const args = [
-    '--ignore-config',
-    '--js-runtimes',
-    'deno:/home/ubuntu/musichristube-audio/deno/bin/deno',
-    '--no-playlist',
-    '--no-warnings',
-    '-f',
-    'bestaudio[ext=m4a]/bestaudio',
-    '--print',
-    '%(ext)s\t%(duration)s\t%(url)s',
-    `ytsearch1:${query}`,
-  ];
+  if (inFlight.has(key)) return inFlight.get(key);
 
-  if (existsSync(COOKIES_PATH)) {
-    args.unshift('--cookies', COOKIES_PATH);
-  }
+  const promise = (async () => {
+    const args = [
+      '--ignore-config',
+      '--js-runtimes',
+      'deno:/home/ubuntu/musichristube-audio/deno/bin/deno',
+      '--no-playlist',
+      '--no-warnings',
+      '-f',
+      'bestaudio[ext=m4a]/bestaudio',
+      '--print',
+      '%(ext)s\t%(duration)s\t%(url)s',
+      `ytsearch1:${query}`,
+    ];
 
-  const { stdout } = await execFileAsync(YTDLP, args, {
-    timeout: 20000,
-    maxBuffer: 2 * 1024 * 1024,
+    if (existsSync(COOKIES_PATH)) {
+      args.unshift('--cookies', COOKIES_PATH);
+    }
+
+    const { stdout } = await execFileAsync(YTDLP, args, {
+      timeout: 20000,
+      maxBuffer: 2 * 1024 * 1024,
+    });
+
+    const line = stdout.trim().split('\n').pop() || '';
+    const [ext, dur, url] = line.split('\t');
+    if (!url || !url.startsWith('http')) throw new Error('No audio URL found');
+
+    const resolved = {
+      url,
+      contentType: ext === 'm4a' ? 'audio/mp4' : 'audio/webm',
+      duration: Number(dur || 0),
+      expiresAt: Date.now() + CACHE_TTL_MS,
+    };
+    cache.set(key, resolved);
+    return resolved;
+  })().finally(() => {
+    inFlight.delete(key);
   });
 
-  const line = stdout.trim().split('\n').pop() || '';
-  const [ext, dur, url] = line.split('\t');
-  if (!url || !url.startsWith('http')) throw new Error('No audio URL found');
-
-  const resolved = {
-    url,
-    contentType: ext === 'm4a' ? 'audio/mp4' : 'audio/webm',
-    duration: Number(dur || 0),
-    expiresAt: Date.now() + CACHE_TTL_MS,
-  };
-  cache.set(key, resolved);
-  return resolved;
+  inFlight.set(key, promise);
+  return promise;
 }
 
 function setCors(res) {
