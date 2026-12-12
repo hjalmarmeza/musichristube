@@ -122,9 +122,25 @@ async function searchItunes(query: string): Promise<Track[]> {
   }
 
   // 2. Try direct HTTPS fetch (works on GitHub Pages & modern Safari)
-  const direct = await fetch(`https://itunes.apple.com${path}`);
-  if (!direct.ok) throw new Error('No se pudo conectar con el buscador');
-  const data = await direct.json();
+  try {
+    const direct = await fetch(`https://itunes.apple.com${path}`, {
+      signal: AbortSignal.timeout(6000),
+    });
+    if (direct.ok) {
+      const data = await direct.json();
+      return mapResults(data.results);
+    }
+  } catch {
+    // fallback below
+  }
+
+  // 3. Fallback via Oracle search proxy (solves iOS Safari blockers)
+  const viaOracle = await fetch(
+    `${ORACLE_AUDIO_BRIDGE}/search-music?q=${encodeURIComponent(query)}`,
+    { signal: AbortSignal.timeout(8000) }
+  );
+  if (!viaOracle.ok) throw new Error('No se pudo conectar con el buscador');
+  const data = await viaOracle.json();
   return mapResults(data.results);
 }
 
@@ -166,6 +182,8 @@ function BrandBadge() {
 export default function App() {
   const [tab, setTab] = useState<TabId>('home');
   const [libSection, setLibSection] = useState<LibrarySection>('menu');
+  const [selectedArtist, setSelectedArtist] = useState<string | null>(null);
+  const [selectedAlbum, setSelectedAlbum] = useState<string | null>(null);
   const [selectedPlaylistId, setSelectedPlaylistId] = useState<string | null>(null);
   const [playlistFilter, setPlaylistFilter] = useState('');
   const [editingPlaylist, setEditingPlaylist] = useState(false);
@@ -213,6 +231,7 @@ export default function App() {
 
   const [queue, setQueue] = useState<Track[]>([]);
   const [currentIndex, setCurrentIndex] = useState<number>(-1);
+  const [playNonce, setPlayNonce] = useState(0);
   const [isPlaying, setIsPlaying] = useState(false);
   const [isBuffering, setIsBuffering] = useState(false);
   const [fullPlayerOpen, setFullPlayerOpen] = useState(false);
@@ -333,14 +352,19 @@ export default function App() {
     crossfadingRef.current = false;
   };
 
+  const buildStreamUrl = (track: Track) => {
+    const queryStr = `${track.title} ${track.artist} audio`;
+    const durSec = track.durationMs ? Math.round(track.durationMs / 1000) : 0;
+    return `${ORACLE_AUDIO_BRIDGE}/stream?q=${encodeURIComponent(queryStr)}${
+      durSec > 0 ? `&dur=${durSec}` : ''
+    }`;
+  };
+
   useEffect(() => {
     const activeAudio = getActiveAudio();
     if (!currentTrack || !activeAudio) return;
     let cancelled = false;
-    const queryStr = `${currentTrack.title} ${currentTrack.artist} audio`;
-    const streamUrl = `${ORACLE_AUDIO_BRIDGE}/stream?q=${encodeURIComponent(
-      queryStr
-    )}`;
+    const streamUrl = buildStreamUrl(currentTrack);
 
     // Pre-warm next track in queue so 7s crossfade is instant
     if (queue.length > 1) {
@@ -354,6 +378,8 @@ export default function App() {
       }
     }
 
+    let loadTimeout: number | null = null;
+
     if (alreadyPlayingIdRef.current === currentTrack.id) {
       alreadyPlayingIdRef.current = null;
       setIsBuffering(false);
@@ -366,13 +392,14 @@ export default function App() {
         standby.volume = 0;
       }
       activeAudio.volume = 1;
-      activeAudio.pause();
       setIsBuffering(true);
       setIsPlaying(false);
       setCurrentTime(0);
       setDuration(0);
 
-      activeAudio.src = streamUrl;
+      if (activeAudio.src !== streamUrl) {
+        activeAudio.src = streamUrl;
+      }
       activeAudio
         .play()
         .then(() => {
@@ -384,6 +411,10 @@ export default function App() {
         .catch(() => {
           if (!cancelled) setIsBuffering(false);
         });
+
+      loadTimeout = window.setTimeout(() => {
+        if (!cancelled) setIsBuffering(false);
+      }, 20000);
     }
 
     if ('mediaSession' in navigator) {
@@ -411,8 +442,9 @@ export default function App() {
 
     return () => {
       cancelled = true;
+      if (loadTimeout !== null) clearTimeout(loadTimeout);
     };
-  }, [currentTrack?.id]);
+  }, [currentTrack?.id, playNonce]);
 
   useEffect(() => {
     if ('mediaSession' in navigator) {
@@ -431,8 +463,7 @@ export default function App() {
     if (!nextTrack) return;
 
     crossfadingRef.current = true;
-    const nextQ = `${nextTrack.title} ${nextTrack.artist} audio`;
-    standby.src = `${ORACLE_AUDIO_BRIDGE}/stream?q=${encodeURIComponent(nextQ)}`;
+    standby.src = buildStreamUrl(nextTrack);
     standby.volume = 0;
     standby.play().catch(() => {});
 
@@ -464,15 +495,21 @@ export default function App() {
   const playTrack = (track: Track, list: Track[]) => {
     clearCrossfade();
     alreadyPlayingIdRef.current = null;
-    [deckARef.current, deckBRef.current].forEach((el) => {
-      if (el) {
-        el.src = SILENT_WAV;
-        el.play().catch(() => {});
-      }
-    });
+    const active = getActiveAudio();
+    const standby = getStandbyAudio();
+    if (standby) {
+      standby.src = SILENT_WAV;
+      standby.play().catch(() => {});
+    }
+    if (active) {
+      active.src = buildStreamUrl(track);
+      active.volume = 1;
+      active.play().catch(() => {});
+    }
     const idx = list.findIndex((t) => t.id === track.id);
     setQueue(list);
     setCurrentIndex(idx >= 0 ? idx : 0);
+    setPlayNonce((n) => n + 1);
     setRecent((prev) =>
       [track, ...prev.filter((t) => t.id !== track.id)].slice(0, 15)
     );
@@ -485,10 +522,23 @@ export default function App() {
       audio.pause();
       setIsPlaying(false);
     } else {
+      if (
+        audio.error ||
+        !audio.src ||
+        audio.src.startsWith('data:') ||
+        audio.networkState === 3
+      ) {
+        setIsBuffering(true);
+        audio.src = buildStreamUrl(currentTrack);
+        audio.load();
+      }
       audio
         .play()
-        .then(() => setIsPlaying(true))
-        .catch(() => {});
+        .then(() => {
+          setIsPlaying(true);
+          setIsBuffering(false);
+        })
+        .catch(() => setIsBuffering(false));
     }
   };
 
@@ -727,13 +777,21 @@ export default function App() {
     openSongMenu(track);
   };
 
+  const allLibraryTracksMap = new Map<string, Track>();
+  [...playlists.flatMap((p) => p.tracks), ...favorites, ...recent].forEach((t) => {
+    if (!allLibraryTracksMap.has(t.id)) {
+      allLibraryTracksMap.set(t.id, t);
+    }
+  });
+  const allSavedSongs = Array.from(allLibraryTracksMap.values()).sort((a, b) =>
+    a.title.localeCompare(b.title)
+  );
   const uniqueArtists = Array.from(
-    new Set([...favorites, ...recent].map((t) => t.artist))
-  );
+    new Set(allSavedSongs.map((t) => t.artist).filter(Boolean))
+  ).sort((a, b) => a.localeCompare(b));
   const uniqueAlbums = Array.from(
-    new Set([...favorites, ...recent].map((t) => t.album))
-  );
-  const allSavedSongs = favorites.length > 0 ? favorites : recent;
+    new Set(allSavedSongs.map((t) => t.album).filter(Boolean))
+  ).sort((a, b) => a.localeCompare(b));
 
   return (
     <div className="app-shell">
@@ -1064,13 +1122,23 @@ export default function App() {
                       setSelectedPlaylistId(null);
                       setEditingPlaylist(false);
                       setPlaylistMenuOpen(false);
+                    } else if (selectedArtist) {
+                      setSelectedArtist(null);
+                    } else if (selectedAlbum) {
+                      setSelectedAlbum(null);
                     } else {
                       setLibSection('menu');
                     }
                   }}
                 >
                   <ChevronLeft size={20} />{' '}
-                  {selectedPlaylistId ? 'Playlists' : 'Biblioteca'}
+                  {selectedPlaylistId
+                    ? 'Playlists'
+                    : selectedArtist
+                      ? 'Artistas'
+                      : selectedAlbum
+                        ? 'Álbumes'
+                        : 'Biblioteca'}
                 </button>
                 {libSection === 'playlists' && !selectedPlaylistId && (
                   reorderingPlaylists ? (
@@ -1434,54 +1502,144 @@ export default function App() {
               })()}
 
               {libSection === 'artists' && (
-                <>
-                  <h2 className="section-title">Artistas</h2>
-                  {uniqueArtists.length === 0 ? (
-                    <p style={{ color: 'var(--text-secondary)' }}>
-                      Guarda o reproduce canciones para ver tus artistas aquí.
-                    </p>
-                  ) : (
-                    uniqueArtists.map((artist) => (
-                      <div
-                        key={artist}
-                        style={{
-                          padding: '14px 0',
-                          borderBottom: '0.5px solid var(--border)',
-                        }}
-                      >
-                        {artist}
-                      </div>
-                    ))
-                  )}
-                </>
+                selectedArtist ? (
+                  <>
+                    <h2 className="section-title">{selectedArtist}</h2>
+                    <div className="track-list" style={{ margin: '0 -20px' }}>
+                      {allSavedSongs
+                        .filter((t) => t.artist === selectedArtist)
+                        .map((track) => (
+                          <div
+                            key={track.id}
+                            className="track-row"
+                            onClick={() =>
+                              playTrack(
+                                track,
+                                allSavedSongs.filter((t) => t.artist === selectedArtist)
+                              )
+                            }
+                          >
+                            <img className="track-art" src={track.artwork} alt={track.title} />
+                            <div className="track-info">
+                              <div className={`track-title ${currentTrack?.id === track.id ? 'active' : ''}`}>
+                                {track.title}
+                              </div>
+                              <div className="track-artist">{track.album}</div>
+                            </div>
+                          </div>
+                        ))}
+                    </div>
+                  </>
+                ) : (
+                  <>
+                    <h2 className="section-title">Artistas ({uniqueArtists.length})</h2>
+                    {uniqueArtists.length === 0 ? (
+                      <p style={{ color: 'var(--text-secondary)' }}>
+                        Guarda o importa playlists para ver todos tus artistas aquí.
+                      </p>
+                    ) : (
+                      uniqueArtists.map((artist) => {
+                        const count = allSavedSongs.filter((t) => t.artist === artist).length;
+                        return (
+                          <div
+                            key={artist}
+                            onClick={() => setSelectedArtist(artist)}
+                            style={{
+                              padding: '14px 0',
+                              borderBottom: '0.5px solid var(--border)',
+                              display: 'flex',
+                              justifyContent: 'space-between',
+                              alignItems: 'center',
+                              cursor: 'pointer',
+                            }}
+                          >
+                            <span>{artist}</span>
+                            <span style={{ color: 'var(--text-secondary)', fontSize: 13, display: 'flex', alignItems: 'center', gap: 6 }}>
+                              {count} <ChevronRight size={16} />
+                            </span>
+                          </div>
+                        );
+                      })
+                    )}
+                  </>
+                )
               )}
 
               {libSection === 'albums' && (
-                <>
-                  <h2 className="section-title">Álbumes</h2>
-                  {uniqueAlbums.length === 0 ? (
-                    <p style={{ color: 'var(--text-secondary)' }}>
-                      Guarda o reproduce canciones para ver tus álbumes aquí.
-                    </p>
-                  ) : (
-                    uniqueAlbums.map((album) => (
-                      <div
-                        key={album}
-                        style={{
-                          padding: '14px 0',
-                          borderBottom: '0.5px solid var(--border)',
-                        }}
-                      >
-                        {album}
-                      </div>
-                    ))
-                  )}
-                </>
+                selectedAlbum ? (
+                  <>
+                    <h2 className="section-title">{selectedAlbum}</h2>
+                    <div className="track-list" style={{ margin: '0 -20px' }}>
+                      {allSavedSongs
+                        .filter((t) => t.album === selectedAlbum)
+                        .map((track) => (
+                          <div
+                            key={track.id}
+                            className="track-row"
+                            onClick={() =>
+                              playTrack(
+                                track,
+                                allSavedSongs.filter((t) => t.album === selectedAlbum)
+                              )
+                            }
+                          >
+                            <img className="track-art" src={track.artwork} alt={track.title} />
+                            <div className="track-info">
+                              <div className={`track-title ${currentTrack?.id === track.id ? 'active' : ''}`}>
+                                {track.title}
+                              </div>
+                              <div className="track-artist">{track.artist}</div>
+                            </div>
+                          </div>
+                        ))}
+                    </div>
+                  </>
+                ) : (
+                  <>
+                    <h2 className="section-title">Álbumes ({uniqueAlbums.length})</h2>
+                    {uniqueAlbums.length === 0 ? (
+                      <p style={{ color: 'var(--text-secondary)' }}>
+                        Guarda o importa playlists para ver todos tus álbumes aquí.
+                      </p>
+                    ) : (
+                      uniqueAlbums.map((album) => {
+                        const sample = allSavedSongs.find((t) => t.album === album);
+                        return (
+                          <div
+                            key={album}
+                            onClick={() => setSelectedAlbum(album)}
+                            style={{
+                              padding: '10px 0',
+                              borderBottom: '0.5px solid var(--border)',
+                              display: 'flex',
+                              alignItems: 'center',
+                              gap: 12,
+                              cursor: 'pointer',
+                            }}
+                          >
+                            {sample && (
+                              <img
+                                src={sample.artwork}
+                                alt={album}
+                                style={{ width: 46, height: 46, borderRadius: 6, objectFit: 'cover' }}
+                              />
+                            )}
+                            <div className="track-info">
+                              <div className="track-title">{album}</div>
+                              <div className="track-artist">{sample?.artist}</div>
+                            </div>
+                            <ChevronRight size={16} color="#636366" />
+                          </div>
+                        );
+                      })
+                    )}
+                  </>
+                )
               )}
 
               {libSection === 'songs' && (
                 <>
-                  <h2 className="section-title">Canciones</h2>
+                  <h2 className="section-title">Canciones ({allSavedSongs.length})</h2>
                   <div className="track-list" style={{ margin: '0 -20px' }}>
                     {allSavedSongs.map((track) => (
                       <div
@@ -1811,6 +1969,9 @@ export default function App() {
           onClick={() => {
             setTab('library');
             setLibSection('menu');
+            setSelectedPlaylistId(null);
+            setSelectedArtist(null);
+            setSelectedAlbum(null);
           }}
         >
           <Library size={20} />

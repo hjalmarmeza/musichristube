@@ -76,7 +76,7 @@ function pruneCacheIfNeeded() {
   }
 }
 
-async function resolveAudioFile(query) {
+async function resolveAudioFile(query, targetDurSec = 0) {
   const key = normalizeKey(query);
   const hash = createHash('sha1').update(key).digest('hex');
 
@@ -90,7 +90,7 @@ async function resolveAudioFile(query) {
     if (ANDROID_EXTRACTOR_URL) {
       try {
         const res = await fetch(
-          `${ANDROID_EXTRACTOR_URL}/fetch?q=${encodeURIComponent(query)}`,
+          `${ANDROID_EXTRACTOR_URL}/fetch?q=${encodeURIComponent(query)}&dur=${Math.round(targetDurSec || 0)}`,
           { signal: AbortSignal.timeout(45000) }
         );
         if (res.ok) {
@@ -263,6 +263,28 @@ const server = http.createServer(async (req, res) => {
     }
     res.writeHead(200, { 'Content-Type': 'application/json' });
     res.end(readFileSync(filePath, 'utf8'));
+    return;
+  }
+
+  if (urlObj.pathname === '/search-music') {
+    const q = urlObj.searchParams.get('q');
+    if (!q) {
+      res.writeHead(400, { 'Content-Type': 'application/json' });
+      res.end(JSON.stringify({ error: 'Missing q' }));
+      return;
+    }
+    try {
+      const r = await fetch(
+        `https://itunes.apple.com/search?term=${encodeURIComponent(q)}&media=music&entity=song&limit=20`,
+        { signal: AbortSignal.timeout(8000) }
+      );
+      const text = await r.text();
+      res.writeHead(r.status, { 'Content-Type': 'application/json' });
+      res.end(text);
+    } catch (err) {
+      res.writeHead(502, { 'Content-Type': 'application/json' });
+      res.end(JSON.stringify({ error: err?.message || 'Search failed' }));
+    }
     return;
   }
 
@@ -439,6 +461,7 @@ const server = http.createServer(async (req, res) => {
 
   if (urlObj.pathname === '/stream') {
     const q = urlObj.searchParams.get('q');
+    const dur = Number(urlObj.searchParams.get('dur') || 0);
     if (!q) {
       res.writeHead(400, { 'Content-Type': 'application/json' });
       res.end(JSON.stringify({ error: 'Missing q parameter' }));
@@ -446,7 +469,7 @@ const server = http.createServer(async (req, res) => {
     }
 
     try {
-      const { filePath, ext } = await resolveAudioFile(q);
+      const { filePath, ext } = await resolveAudioFile(q, dur);
       const stat = statSync(filePath);
       const total = stat.size;
       const contentType = MIME_MAP[ext] || 'audio/mp4';

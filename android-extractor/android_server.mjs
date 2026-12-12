@@ -11,6 +11,43 @@ const PORT = Number(process.env.PORT || 3891);
 const TMP_DIR = '/data/data/com.termux/files/usr/tmp/mct_tmp';
 mkdirSync(TMP_DIR, { recursive: true });
 
+async function pickBestVideoUrl(query, targetDurSec) {
+  if (!targetDurSec || targetDurSec <= 0) {
+    return `ytsearch1:${query}`;
+  }
+  try {
+    const { stdout } = await execFileAsync(
+      'yt-dlp',
+      [
+        '--flat-playlist',
+        '--no-warnings',
+        '--print',
+        '%(id)s\t%(duration)s',
+        `ytsearch5:${query}`,
+      ],
+      { timeout: 15000, maxBuffer: 1024 * 1024 }
+    );
+    const candidates = stdout
+      .trim()
+      .split('\n')
+      .map((line) => {
+        const [id, dur] = line.split('\t');
+        return { id: id?.trim(), dur: Number(dur || 0) };
+      })
+      .filter((c) => c.id && c.dur > 20);
+
+    if (candidates.length > 0) {
+      candidates.sort(
+        (a, b) => Math.abs(a.dur - targetDurSec) - Math.abs(b.dur - targetDurSec)
+      );
+      return `https://www.youtube.com/watch?v=${candidates[0].id}`;
+    }
+  } catch {
+    // fallback to ytsearch1
+  }
+  return `ytsearch1:${query}`;
+}
+
 const server = http.createServer(async (req, res) => {
   res.setHeader('Access-Control-Allow-Origin', '*');
   const urlObj = new URL(req.url || '/', `http://localhost:${PORT}`);
@@ -23,6 +60,7 @@ const server = http.createServer(async (req, res) => {
 
   if (urlObj.pathname === '/fetch') {
     const q = urlObj.searchParams.get('q');
+    const dur = Number(urlObj.searchParams.get('dur') || 0);
     if (!q) {
       res.writeHead(400);
       res.end('Missing q');
@@ -33,6 +71,7 @@ const server = http.createServer(async (req, res) => {
     const outTemplate = path.join(TMP_DIR, `${hash}.%(ext)s`);
 
     try {
+      const target = await pickBestVideoUrl(q, dur);
       await execFileAsync(
         'yt-dlp',
         [
@@ -42,7 +81,7 @@ const server = http.createServer(async (req, res) => {
           'bestaudio[abr<=96][ext=m4a]/bestaudio[ext=m4a]/bestaudio/best',
           '-o',
           outTemplate,
-          `ytsearch1:${q}`,
+          target,
         ],
         { timeout: 45000, maxBuffer: 2 * 1024 * 1024 }
       );
