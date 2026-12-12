@@ -234,6 +234,7 @@ export default function App() {
   const [playNonce, setPlayNonce] = useState(0);
   const [isPlaying, setIsPlaying] = useState(false);
   const [isBuffering, setIsBuffering] = useState(false);
+  const [playerNotice, setPlayerNotice] = useState<string | null>(null);
   const [fullPlayerOpen, setFullPlayerOpen] = useState(false);
   const [currentTime, setCurrentTime] = useState(0);
   const [duration, setDuration] = useState(0);
@@ -840,6 +841,10 @@ export default function App() {
             if (activeDeckRef.current === slot) {
               setIsBuffering(false);
               setIsPlaying(false);
+              setPlayerNotice(
+                'Canción no guardada aún. Enciende "mct" en tu Android para añadirla.'
+              );
+              setTimeout(() => setPlayerNotice(null), 4500);
             }
           }}
         />
@@ -1762,6 +1767,29 @@ export default function App() {
             ))}
           </div>
         </>
+      )}
+
+      {playerNotice && (
+        <div
+          style={{
+            position: 'fixed',
+            top: 'calc(16px + var(--safe-top))',
+            left: '50%',
+            transform: 'translateX(-50%)',
+            background: 'rgba(28, 28, 30, 0.94)',
+            color: '#ffffff',
+            border: '0.5px solid rgba(255, 255, 255, 0.2)',
+            padding: '10px 16px',
+            borderRadius: 14,
+            fontSize: 13,
+            maxWidth: 340,
+            textAlign: 'center',
+            zIndex: 90,
+            boxShadow: '0 8px 24px rgba(0,0,0,0.45)',
+          }}
+        >
+          {playerNotice}
+        </div>
       )}
 
       {currentTrack && !fullPlayerOpen && tab !== 'radio' && (

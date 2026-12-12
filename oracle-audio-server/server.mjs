@@ -20,10 +20,18 @@ const execFileAsync = promisify(execFile);
 const PORT = Number(process.env.PORT || 3890);
 const YTDLP = '/home/ubuntu/musichristube-audio/yt-dlp';
 const COOKIES_PATH = '/home/ubuntu/musichristube-audio/cookies.txt';
-const ANDROID_EXTRACTOR_URL = 'https://supplies-gnome-easy-after.trycloudflare.com';
+const ANDROID_URL_FILE = '/home/ubuntu/musichristube-audio/android_url.txt';
+const REGISTER_SECRET = 'mct-bridge-2026';
 const CACHE_DIR = '/home/ubuntu/musichristube-audio/cache';
 const SHARES_DIR = '/home/ubuntu/musichristube-audio/shares';
 const MAX_CACHE_BYTES = Math.floor(2.5 * 1024 * 1024 * 1024); // 2.5 GB
+
+let androidExtractorUrl = '';
+try {
+  if (existsSync(ANDROID_URL_FILE)) {
+    androidExtractorUrl = readFileSync(ANDROID_URL_FILE, 'utf8').trim();
+  }
+} catch {}
 
 mkdirSync(CACHE_DIR, { recursive: true });
 mkdirSync(SHARES_DIR, { recursive: true });
@@ -87,10 +95,10 @@ async function resolveAudioFile(query, targetDurSec = 0) {
 
   const promise = (async () => {
     // 1. Try Android home-Wi-Fi extractor first (no YouTube datacenter bot block)
-    if (ANDROID_EXTRACTOR_URL) {
+    if (androidExtractorUrl) {
       try {
         const res = await fetch(
-          `${ANDROID_EXTRACTOR_URL}/fetch?q=${encodeURIComponent(query)}&dur=${Math.round(targetDurSec || 0)}`,
+          `${androidExtractorUrl}/fetch?q=${encodeURIComponent(query)}&dur=${Math.round(targetDurSec || 0)}`,
           { signal: AbortSignal.timeout(45000) }
         );
         if (res.ok) {
@@ -213,11 +221,38 @@ const server = http.createServer(async (req, res) => {
       JSON.stringify({
         ok: true,
         hasCookies: existsSync(COOKIES_PATH),
+        androidConfigured: Boolean(androidExtractorUrl),
         cachedTracks: fileCount,
         usedMB: Math.round((usedBytes / (1024 * 1024)) * 10) / 10,
         limitMB: Math.round(MAX_CACHE_BYTES / (1024 * 1024)),
       })
     );
+    return;
+  }
+
+  if (urlObj.pathname === '/register-android' && req.method === 'POST') {
+    let body = '';
+    req.on('data', (chunk) => {
+      body += chunk;
+      if (body.length > 4096) req.destroy();
+    });
+    req.on('end', () => {
+      try {
+        const parsed = JSON.parse(body || '{}');
+        if (parsed.secret !== REGISTER_SECRET || !parsed.url?.startsWith('https://')) {
+          res.writeHead(403, { 'Content-Type': 'application/json' });
+          res.end(JSON.stringify({ error: 'Forbidden' }));
+          return;
+        }
+        androidExtractorUrl = parsed.url.replace(/\/$/, '');
+        writeFileSync(ANDROID_URL_FILE, androidExtractorUrl);
+        res.writeHead(200, { 'Content-Type': 'application/json' });
+        res.end(JSON.stringify({ ok: true, androidUrl: androidExtractorUrl }));
+      } catch {
+        res.writeHead(400, { 'Content-Type': 'application/json' });
+        res.end(JSON.stringify({ error: 'Invalid JSON' }));
+      }
+    });
     return;
   }
 
