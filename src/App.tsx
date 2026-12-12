@@ -218,6 +218,8 @@ export default function App() {
   const [fullPlayerOpen, setFullPlayerOpen] = useState(false);
   const [currentTime, setCurrentTime] = useState(0);
   const [duration, setDuration] = useState(0);
+  const [isScrubbing, setIsScrubbing] = useState(false);
+  const [scrubTime, setScrubTime] = useState(0);
 
   const deckARef = useRef<HTMLAudioElement | null>(null);
   const deckBRef = useRef<HTMLAudioElement | null>(null);
@@ -225,6 +227,8 @@ export default function App() {
   const crossfadingRef = useRef<boolean>(false);
   const crossfadeTimerRef = useRef<number | null>(null);
   const alreadyPlayingIdRef = useRef<string | null>(null);
+  const playPrevRef = useRef<() => void>(() => {});
+  const playNextRef = useRef<() => void>(() => {});
   const currentTrack = currentIndex >= 0 ? queue[currentIndex] : null;
 
   const getActiveAudio = () =>
@@ -365,31 +369,20 @@ export default function App() {
       activeAudio.pause();
       setIsBuffering(true);
       setIsPlaying(false);
+      setCurrentTime(0);
+      setDuration(0);
 
-      fetch(
-        `${ORACLE_AUDIO_BRIDGE}/prepare-sync?q=${encodeURIComponent(queryStr)}`,
-        { signal: AbortSignal.timeout(48000) }
-      )
-        .then((r) => (r.ok ? r.json() : null))
-        .then((data) => {
-          const targetAudio = getActiveAudio();
-          if (cancelled || !targetAudio) return;
-          if (!data?.ready) {
+      activeAudio.src = streamUrl;
+      activeAudio
+        .play()
+        .then(() => {
+          if (!cancelled) {
+            setIsPlaying(true);
             setIsBuffering(false);
-            return;
           }
-          targetAudio.src = streamUrl;
-          targetAudio.volume = 1;
-          targetAudio
-            .play()
-            .then(() => {
-              setIsPlaying(true);
-              setIsBuffering(false);
-            })
-            .catch(() => setIsBuffering(false));
         })
         .catch(() => {
-          setIsBuffering(false);
+          if (!cancelled) setIsBuffering(false);
         });
     }
 
@@ -407,15 +400,13 @@ export default function App() {
         getActiveAudio()?.pause();
         setIsPlaying(false);
       });
-      navigator.mediaSession.setActionHandler('previoustrack', () => playPrev());
-      navigator.mediaSession.setActionHandler('nexttrack', () => playNext());
-      navigator.mediaSession.setActionHandler('seekto', (details) => {
-        const a = getActiveAudio();
-        if (a && typeof details.seekTime === 'number') {
-          a.currentTime = details.seekTime;
-          setCurrentTime(details.seekTime);
-        }
-      });
+      navigator.mediaSession.setActionHandler('previoustrack', () => playPrevRef.current());
+      navigator.mediaSession.setActionHandler('nexttrack', () => playNextRef.current());
+      try {
+        navigator.mediaSession.setActionHandler('seekbackward', null);
+        navigator.mediaSession.setActionHandler('seekforward', null);
+        navigator.mediaSession.setActionHandler('seekto', null);
+      } catch {}
     }
 
     return () => {
@@ -510,6 +501,9 @@ export default function App() {
     if (queue.length === 0) return;
     setCurrentIndex((prev) => (prev - 1 + queue.length) % queue.length);
   };
+
+  playPrevRef.current = playPrev;
+  playNextRef.current = playNext;
 
   const isLiked = (id: string) => favorites.some((t) => t.id === id);
 
@@ -1723,16 +1717,41 @@ export default function App() {
             className="progress-bar"
             min={0}
             max={duration || 30}
-            value={currentTime}
+            value={isScrubbing ? scrubTime : currentTime}
+            onPointerDown={() => {
+              setIsScrubbing(true);
+              setScrubTime(currentTime);
+            }}
             onChange={(e) => {
               const t = Number(e.target.value);
+              setScrubTime(t);
+              if (!isScrubbing) {
+                const a = getActiveAudio();
+                if (a) a.currentTime = t;
+                setCurrentTime(t);
+              }
+            }}
+            onPointerUp={() => {
               const a = getActiveAudio();
-              if (a) a.currentTime = t;
-              setCurrentTime(t);
+              if (a) {
+                a.currentTime = scrubTime;
+                if (isPlaying) a.play().catch(() => {});
+              }
+              setCurrentTime(scrubTime);
+              setIsScrubbing(false);
+            }}
+            onTouchEnd={() => {
+              const a = getActiveAudio();
+              if (a) {
+                a.currentTime = scrubTime;
+                if (isPlaying) a.play().catch(() => {});
+              }
+              setCurrentTime(scrubTime);
+              setIsScrubbing(false);
             }}
           />
           <div className="time-row">
-            <span>{formatTime(currentTime)}</span>
+            <span>{formatTime(isScrubbing ? scrubTime : currentTime)}</span>
             <span>{formatTime(duration)}</span>
           </div>
 

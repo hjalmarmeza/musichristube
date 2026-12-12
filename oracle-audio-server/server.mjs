@@ -468,7 +468,7 @@ const server = http.createServer(async (req, res) => {
           'Content-Length': end - start + 1,
           'Content-Range': `bytes ${start}-${end}/${total}`,
           'Accept-Ranges': 'bytes',
-          'Cache-Control': 'no-store',
+          'Cache-Control': 'public, max-age=3600',
         });
 
         if (req.method === 'HEAD') {
@@ -481,7 +481,7 @@ const server = http.createServer(async (req, res) => {
           'Content-Type': contentType,
           'Content-Length': total,
           'Accept-Ranges': 'bytes',
-          'Cache-Control': 'no-store',
+          'Cache-Control': 'public, max-age=3600',
         });
         if (req.method === 'HEAD') {
           res.end();
