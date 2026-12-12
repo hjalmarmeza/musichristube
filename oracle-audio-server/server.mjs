@@ -84,6 +84,31 @@ function pruneCacheIfNeeded() {
   }
 }
 
+async function normalizeToIosM4a(rawPath, finalM4aPath) {
+  await execFileAsync(
+    'ffmpeg',
+    [
+      '-y',
+      '-i',
+      rawPath,
+      '-vn',
+      '-c:a',
+      'aac',
+      '-b:a',
+      '80k',
+      '-movflags',
+      '+faststart',
+      finalM4aPath,
+    ],
+    { timeout: 45000, maxBuffer: 2 * 1024 * 1024 }
+  );
+  if (rawPath !== finalM4aPath && existsSync(rawPath)) {
+    try {
+      unlinkSync(rawPath);
+    } catch {}
+  }
+}
+
 async function resolveAudioFile(query, targetDurSec = 0) {
   const key = normalizeKey(query);
   const hash = createHash('sha1').update(key).digest('hex');
@@ -94,6 +119,8 @@ async function resolveAudioFile(query, targetDurSec = 0) {
   if (inFlight.has(hash)) return inFlight.get(hash);
 
   const promise = (async () => {
+    const finalM4a = path.join(CACHE_DIR, `${hash}.m4a`);
+
     // 1. Try Android home-Wi-Fi extractor first (no YouTube datacenter bot block)
     if (androidExtractorUrl) {
       try {
@@ -108,10 +135,11 @@ async function resolveAudioFile(query, targetDurSec = 0) {
             : 'm4a';
           const buf = Buffer.from(await res.arrayBuffer());
           if (buf.length > 10000) {
-            const dest = path.join(CACHE_DIR, `${hash}.${ext}`);
-            writeFileSync(dest, buf);
+            const rawPath = path.join(CACHE_DIR, `${hash}.raw.${ext}`);
+            writeFileSync(rawPath, buf);
+            await normalizeToIosM4a(rawPath, finalM4a);
             pruneCacheIfNeeded();
-            return { filePath: dest, ext };
+            return { filePath: finalM4a, ext: 'm4a' };
           }
         }
       } catch {
@@ -120,7 +148,7 @@ async function resolveAudioFile(query, targetDurSec = 0) {
     }
 
     // 2. Fallback to local yt-dlp
-    const outTemplate = path.join(CACHE_DIR, `${hash}.%(ext)s`);
+    const outTemplate = path.join(CACHE_DIR, `${hash}.raw.%(ext)s`);
     const args = [
       '--ignore-config',
       '--js-runtimes',
@@ -128,7 +156,7 @@ async function resolveAudioFile(query, targetDurSec = 0) {
       '--no-playlist',
       '--no-warnings',
       '-f',
-      'bestaudio[abr<=96][ext=m4a]/bestaudio[ext=m4a]/bestaudio/best',
+      'bestaudio[ext=m4a]/bestaudio/best',
       '-o',
       outTemplate,
       `ytsearch1:${query}`,
@@ -143,10 +171,18 @@ async function resolveAudioFile(query, targetDurSec = 0) {
       maxBuffer: 2 * 1024 * 1024,
     });
 
-    const downloaded = findCachedFile(hash);
-    if (!downloaded) throw new Error('Audio download failed');
+    let rawDownloaded = null;
+    for (const ext of ['m4a', 'mp4', 'webm', 'opus']) {
+      const p = path.join(CACHE_DIR, `${hash}.raw.${ext}`);
+      if (existsSync(p)) {
+        rawDownloaded = p;
+        break;
+      }
+    }
+    if (!rawDownloaded) throw new Error('Audio download failed');
+    await normalizeToIosM4a(rawDownloaded, finalM4a);
     pruneCacheIfNeeded();
-    return downloaded;
+    return { filePath: finalM4a, ext: 'm4a' };
   })().finally(() => {
     inFlight.delete(hash);
   });

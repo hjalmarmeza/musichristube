@@ -78,7 +78,7 @@ const server = http.createServer(async (req, res) => {
           '--no-playlist',
           '--no-warnings',
           '-f',
-          'bestaudio[abr<=96][ext=m4a]/bestaudio[ext=m4a]/bestaudio/best',
+          'bestaudio[ext=m4a]/bestaudio/best',
           '-o',
           outTemplate,
           target,
