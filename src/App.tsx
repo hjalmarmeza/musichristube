@@ -96,6 +96,14 @@ function formatTime(seconds: number): string {
   return `${m}:${s < 10 ? '0' : ''}${s}`;
 }
 
+function fetchWithTimeout(url: string, ms: number): Promise<Response> {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), ms);
+  return fetch(url, { signal: controller.signal }).finally(() =>
+    clearTimeout(timer)
+  );
+}
+
 async function searchItunes(query: string): Promise<Track[]> {
   const mapResults = (results: any[]): Track[] =>
     (results || []).map((item: any) => ({
@@ -110,22 +118,25 @@ async function searchItunes(query: string): Promise<Track[]> {
 
   const path = `/search?term=${encodeURIComponent(query)}&media=music&entity=song&limit=20`;
 
-  // 1. Try local Vite proxy first
-  try {
-    const res = await fetch(`/api/itunes${path}`);
-    if (res.ok) {
-      const data = await res.json();
-      return mapResults(data.results);
+  // 1. Try local Vite proxy only in local dev
+  if (
+    window.location.hostname === 'localhost' ||
+    window.location.hostname.startsWith('192.168.')
+  ) {
+    try {
+      const res = await fetchWithTimeout(`/api/itunes${path}`, 5000);
+      if (res.ok) {
+        const data = await res.json();
+        return mapResults(data.results);
+      }
+    } catch {
+      // fallback below
     }
-  } catch {
-    // fallback below
   }
 
-  // 2. Try direct HTTPS fetch (works on GitHub Pages & modern Safari)
+  // 2. Try direct HTTPS fetch
   try {
-    const direct = await fetch(`https://itunes.apple.com${path}`, {
-      signal: AbortSignal.timeout(6000),
-    });
+    const direct = await fetchWithTimeout(`https://itunes.apple.com${path}`, 6000);
     if (direct.ok) {
       const data = await direct.json();
       return mapResults(data.results);
@@ -135,9 +146,9 @@ async function searchItunes(query: string): Promise<Track[]> {
   }
 
   // 3. Fallback via Oracle search proxy (solves iOS Safari blockers)
-  const viaOracle = await fetch(
+  const viaOracle = await fetchWithTimeout(
     `${ORACLE_AUDIO_BRIDGE}/search-music?q=${encodeURIComponent(query)}`,
-    { signal: AbortSignal.timeout(8000) }
+    8000
   );
   if (!viaOracle.ok) throw new Error('No se pudo conectar con el buscador');
   const data = await viaOracle.json();
@@ -372,9 +383,9 @@ export default function App() {
       const nextTrack = queue[(currentIndex + 1) % queue.length];
       if (nextTrack) {
         const nextQ = `${nextTrack.title} ${nextTrack.artist} audio`;
-        fetch(
+        fetchWithTimeout(
           `${ORACLE_AUDIO_BRIDGE}/prepare-sync?q=${encodeURIComponent(nextQ)}`,
-          { signal: AbortSignal.timeout(48000) }
+          48000
         ).catch(() => {});
       }
     }
