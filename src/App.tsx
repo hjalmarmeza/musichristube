@@ -369,7 +369,7 @@ export default function App() {
     const durSec = track.durationMs ? Math.round(track.durationMs / 1000) : 0;
     return `${ORACLE_AUDIO_BRIDGE}/stream?q=${encodeURIComponent(queryStr)}${
       durSec > 0 ? `&dur=${durSec}` : ''
-    }`;
+    }&fmt=lc`;
   };
 
   useEffect(() => {
