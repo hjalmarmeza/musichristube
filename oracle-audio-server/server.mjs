@@ -24,7 +24,7 @@ const ANDROID_URL_FILE = '/home/ubuntu/musichristube-audio/android_url.txt';
 const REGISTER_SECRET = 'mct-bridge-2026';
 const CACHE_DIR = '/home/ubuntu/musichristube-audio/cache';
 const SHARES_DIR = '/home/ubuntu/musichristube-audio/shares';
-const MAX_CACHE_BYTES = Math.floor(2.5 * 1024 * 1024 * 1024); // 2.5 GB
+const MAX_CACHE_BYTES = Math.floor(5 * 1024 * 1024 * 1024); // 5 GB
 
 let androidExtractorUrl = '';
 try {
