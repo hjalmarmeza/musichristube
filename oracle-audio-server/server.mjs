@@ -28,7 +28,7 @@ const CACHE_DIR = '/home/ubuntu/musichristube-audio/cache';
 const TEMP_CACHE_DIR = '/home/ubuntu/musichristube-audio/temp_cache';
 const SHARES_DIR = '/home/ubuntu/musichristube-audio/shares';
 const MAX_CACHE_BYTES = Math.floor(10 * 1024 * 1024 * 1024); // 10 GB
-const MAX_TEMP_FILES = 2; // Keep at most current + next buffered search track (~5 MB)
+const MAX_TEMP_FILES = 6; // Tiny rolling temp buffer (~15 MB) safe for multiple simultaneous family searches
 const TEMP_TTL_MS = 30 * 60 * 1000; // 30 minutes
 
 let androidExtractorUrl = '';
