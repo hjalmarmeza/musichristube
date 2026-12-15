@@ -277,8 +277,6 @@ export default function App() {
   const expectedStreamUrlRef = useRef<string | null>(null);
   const autoAdvanceRef = useRef<boolean>(false);
   const consecutiveErrorsRef = useRef<number>(0);
-  const retriedKeyRef = useRef<string | null>(null);
-  const retryTimerRef = useRef<number | null>(null);
   const noticeTimerRef = useRef<number | null>(null);
   const queueStateRef = useRef<{ queue: Track[]; currentIndex: number }>({
     queue: [],
@@ -341,7 +339,7 @@ export default function App() {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
-        queries: pl.tracks.slice(0, 30).map((t) => `${t.title} ${t.artist} audio`),
+        queries: pl.tracks.slice(0, 4).map((t) => `${t.title} ${t.artist} audio`),
       }),
     }).catch(() => {});
   }, [selectedPlaylistId]);
@@ -459,7 +457,10 @@ export default function App() {
         expectedStreamUrlRef.current === streamUrl &&
         activeAudio.readyState >= 3 &&
         !activeAudio.paused;
-      setIsBuffering(!alreadyReady && activeAudio.paused === false && activeAudio.readyState < 3);
+      if (activeAudio.paused && !activeAudio.error) {
+        activeAudio.play().catch(() => {});
+      }
+      setIsBuffering(!alreadyReady && activeAudio.readyState < 3);
       if (alreadyReady) {
         setIsPlaying(true);
       }
@@ -550,10 +551,6 @@ export default function App() {
     const { queue: q, currentIndex: idx } = queueStateRef.current;
     if (q.length === 0) return;
 
-    if (retryTimerRef.current !== null) {
-      clearTimeout(retryTimerRef.current);
-      retryTimerRef.current = null;
-    }
     clearCrossfade();
 
     const baseIdx = idx >= 0 ? idx : 0;
@@ -650,13 +647,8 @@ export default function App() {
   };
 
   const playTrack = (track: Track, list: Track[]) => {
-    if (retryTimerRef.current !== null) {
-      clearTimeout(retryTimerRef.current);
-      retryTimerRef.current = null;
-    }
     clearCrossfade();
     consecutiveErrorsRef.current = 0;
-    retriedKeyRef.current = null;
     autoAdvanceRef.current = false;
 
     const idx = list.findIndex((t) => t.id === track.id);
@@ -1053,7 +1045,6 @@ export default function App() {
           onPlaying={() => {
             if (activeDeckRef.current === slot) {
               consecutiveErrorsRef.current = 0;
-              retriedKeyRef.current = null;
               autoAdvanceRef.current = false;
               setIsBuffering(false);
               setIsPlaying(true);
@@ -1079,27 +1070,8 @@ export default function App() {
             const src = e.currentTarget.currentSrc || e.currentTarget.src || '';
             if (!src || src.startsWith('data:')) return;
 
-            const { queue: q, currentIndex: idx } = queueStateRef.current;
-            const track = idx >= 0 ? q[idx] : null;
-            const trackKey = track ? `${track.id}:${idx}` : '';
-
-            if (track && retriedKeyRef.current !== trackKey) {
-              retriedKeyRef.current = trackKey;
-              if (retryTimerRef.current !== null) clearTimeout(retryTimerRef.current);
-              retryTimerRef.current = window.setTimeout(() => {
-                retryTimerRef.current = null;
-                const active = getActiveAudio();
-                if (!active) return;
-                const retryUrl = buildStreamUrl(track);
-                expectedStreamUrlRef.current = retryUrl;
-                active.src = retryUrl;
-                active.load();
-                active.play().catch(() => {});
-              }, 1200);
-              return;
-            }
-
-            if (q.length > 1 && consecutiveErrorsRef.current < 3) {
+            const { queue: q } = queueStateRef.current;
+            if (q.length > 1 && consecutiveErrorsRef.current < 5) {
               consecutiveErrorsRef.current += 1;
               showNotice('Canción no disponible, pasando a la siguiente...', 3000);
               advanceQueue(1, true);

@@ -29,10 +29,15 @@ function cleanupHashFiles(hash) {
   } catch {}
 }
 
-async function pickBestVideoUrl(query, targetDurSec) {
-  if (!targetDurSec || targetDurSec <= 0) {
-    return `ytsearch1:${query}`;
+function findDownloaded(hash) {
+  for (const ext of ['m4a', 'mp4', 'webm', 'opus']) {
+    const p = path.join(TMP_DIR, `${hash}.${ext}`);
+    if (existsSync(p)) return { found: p, foundExt: ext };
   }
+  return null;
+}
+
+async function pickCandidateTargets(query, targetDurSec) {
   try {
     const { stdout } = await execFileAsync(
       'yt-dlp',
@@ -55,18 +60,79 @@ async function pickBestVideoUrl(query, targetDurSec) {
         const [id, dur] = line.split('\t');
         return { id: id?.trim(), dur: Number(dur || 0) };
       })
-      .filter((c) => c.id && c.dur > 20);
+      .filter((c) => c.id && c.dur > 25 && c.dur < 900);
 
     if (candidates.length > 0) {
-      candidates.sort(
-        (a, b) => Math.abs(a.dur - targetDurSec) - Math.abs(b.dur - targetDurSec)
-      );
-      return `https://www.youtube.com/watch?v=${candidates[0].id}`;
+      if (targetDurSec && targetDurSec > 0) {
+        candidates.sort(
+          (a, b) => Math.abs(a.dur - targetDurSec) - Math.abs(b.dur - targetDurSec)
+        );
+      }
+      return candidates
+        .slice(0, 2)
+        .map((c) => `https://www.youtube.com/watch?v=${c.id}`);
     }
   } catch {
     // fallback to ytsearch1
   }
-  return `ytsearch1:${query}`;
+  return [`ytsearch1:${query}`];
+}
+
+async function tryYtDlp(args, hash) {
+  cleanupHashFiles(hash);
+  await execFileAsync('yt-dlp', args, {
+    timeout: 36000,
+    maxBuffer: 2 * 1024 * 1024,
+  });
+  const dl = findDownloaded(hash);
+  if (!dl) throw new Error('Download produced no file');
+  return dl;
+}
+
+async function downloadBestAudio(query, dur, hash, outTemplate) {
+  const targets = await pickCandidateTargets(query, dur);
+  const jsFlags = [
+    '--js-runtimes',
+    `node:${process.execPath}`,
+    '--remote-components',
+    'ejs:github',
+  ];
+  const baseFlags = [
+    '--no-playlist',
+    '--no-warnings',
+    '--force-ipv4',
+    '--socket-timeout',
+    '10',
+    '--retries',
+    '2',
+    ...jsFlags,
+  ];
+
+  let lastErr = null;
+  for (const target of targets) {
+    const attempts = [
+      [...baseFlags, '-f', 'bestaudio[ext=m4a]/bestaudio/best', '-o', outTemplate, target],
+      [
+        ...baseFlags,
+        '--extractor-args',
+        'youtube:player_client=android_vr,tv,web_embedded',
+        '-f',
+        'bestaudio/best',
+        '-o',
+        outTemplate,
+        target,
+      ],
+    ];
+    for (const args of attempts) {
+      try {
+        return await tryYtDlp(args, hash);
+      } catch (err) {
+        lastErr = err;
+        cleanupHashFiles(hash);
+      }
+    }
+  }
+  throw lastErr || new Error('yt-dlp failed');
 }
 
 const server = http.createServer(async (req, res) => {
@@ -92,44 +158,7 @@ const server = http.createServer(async (req, res) => {
     const outTemplate = path.join(TMP_DIR, `${hash}.%(ext)s`);
 
     try {
-      cleanupHashFiles(hash);
-      const target = await pickBestVideoUrl(q, dur);
-      await execFileAsync(
-        'yt-dlp',
-        [
-          '--no-playlist',
-          '--no-warnings',
-          '--force-ipv4',
-          '--socket-timeout',
-          '10',
-          '--retries',
-          '2',
-          '-f',
-          'bestaudio[ext=m4a]/bestaudio/best',
-          '-o',
-          outTemplate,
-          target,
-        ],
-        { timeout: 38000, maxBuffer: 2 * 1024 * 1024 }
-      );
-
-      let found = null;
-      let foundExt = 'm4a';
-      for (const ext of ['m4a', 'mp4', 'webm', 'opus']) {
-        const p = path.join(TMP_DIR, `${hash}.${ext}`);
-        if (existsSync(p)) {
-          found = p;
-          foundExt = ext;
-          break;
-        }
-      }
-
-      if (!found) {
-        cleanupHashFiles(hash);
-        res.writeHead(500);
-        res.end('Download failed');
-        return;
-      }
+      const { found, foundExt } = await downloadBestAudio(q, dur, hash, outTemplate);
 
       res.writeHead(200, {
         'Content-Type': foundExt === 'webm' ? 'audio/webm' : 'audio/mp4',

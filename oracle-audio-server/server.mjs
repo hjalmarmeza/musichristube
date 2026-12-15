@@ -211,7 +211,7 @@ async function processWarmQueue() {
     } catch {
       // skip failed track
     }
-    await new Promise((r) => setTimeout(r, 3000));
+    await new Promise((r) => setTimeout(r, 5000));
   }
   warming = false;
 }
@@ -394,7 +394,7 @@ const server = http.createServer(async (req, res) => {
       try {
         const parsed = JSON.parse(body || '{}');
         const queries = Array.isArray(parsed.queries) ? parsed.queries : [];
-        for (const q of queries.slice(0, 50)) {
+        for (const q of queries.slice(0, 6)) {
           if (typeof q === 'string' && q.trim() && !warmQueue.includes(q.trim())) {
             warmQueue.push(q.trim());
           }
