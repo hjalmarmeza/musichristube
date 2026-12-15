@@ -20,16 +20,21 @@ TUNNEL_PID=$!
 
 echo "Conectando tunel seguro..."
 URL=""
-for i in $(seq 1 30); do
-  URL=$(grep -aoE 'https://[a-zA-Z0-9-]+\.trycloudflare\.com' "$HOME/tunnel.log" | head -n 1 || true)
-  if [ -n "$URL" ]; then
+READY=""
+for i in $(seq 1 40); do
+  if [ -z "$URL" ]; then
+    URL=$(grep -aoE 'https://[a-zA-Z0-9-]+\.trycloudflare\.com' "$HOME/tunnel.log" | head -n 1 || true)
+  fi
+  if [ -n "$URL" ] && grep -q "Registered tunnel connection" "$HOME/tunnel.log" 2>/dev/null; then
+    READY="1"
     break
   fi
   sleep 1
 done
 
-if [ -z "$URL" ]; then
-  echo "No se pudo obtener la URL del tunel. Revisa tu Wi-Fi."
+if [ -z "$URL" ] || [ -z "$READY" ]; then
+  echo "No se pudo establecer la conexion del tunel. Ultimos mensajes:"
+  tail -n 12 "$HOME/tunnel.log" 2>/dev/null || true
   exit 1
 fi
 
@@ -45,3 +50,5 @@ echo "Ya puedes minimizar Termux y usar MusichrisTube."
 echo "============================================"
 
 wait $TUNNEL_PID
+echo "El tunel de Cloudflare se detuvo. Ultimos mensajes:"
+tail -n 10 "$HOME/tunnel.log" 2>/dev/null || true
