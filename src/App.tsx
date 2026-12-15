@@ -277,6 +277,8 @@ export default function App() {
   const expectedStreamUrlRef = useRef<string | null>(null);
   const autoAdvanceRef = useRef<boolean>(false);
   const consecutiveErrorsRef = useRef<number>(0);
+  const saveQueueRef = useRef<boolean>(false);
+  const warmedNextKeyRef = useRef<string | null>(null);
   const noticeTimerRef = useRef<number | null>(null);
   const queueStateRef = useRef<{ queue: Track[]; currentIndex: number }>({
     queue: [],
@@ -416,12 +418,19 @@ export default function App() {
     crossfadingRef.current = false;
   };
 
-  const buildStreamUrl = (track: Track) => {
+  const buildStreamUrl = (track: Track, save = saveQueueRef.current) => {
     const queryStr = `${track.title} ${track.artist} audio`;
     const durSec = track.durationMs ? Math.round(track.durationMs / 1000) : 0;
     return `${ORACLE_AUDIO_BRIDGE}/stream?q=${encodeURIComponent(queryStr)}${
       durSec > 0 ? `&dur=${durSec}` : ''
-    }&fmt=lc`;
+    }&fmt=lc${save ? '&save=1' : ''}`;
+  };
+
+  const pinTrackOnOracle = (track: Track) => {
+    const q = `${track.title} ${track.artist} audio`;
+    fetch(`${ORACLE_AUDIO_BRIDGE}/pin-track?q=${encodeURIComponent(q)}`).catch(
+      () => {}
+    );
   };
 
   useEffect(() => {
@@ -430,21 +439,6 @@ export default function App() {
     let cancelled = false;
     const streamUrl = buildStreamUrl(currentTrack);
     const trackKey = `${currentTrack.id}:${currentIndex}`;
-
-    // Pre-warm next track in queue with duration match so next transition is instant
-    if (queue.length > 1) {
-      const nextTrack = queue[(currentIndex + 1) % queue.length];
-      if (nextTrack) {
-        const nextQ = `${nextTrack.title} ${nextTrack.artist} audio`;
-        const nextDur = nextTrack.durationMs ? Math.round(nextTrack.durationMs / 1000) : 0;
-        fetchWithTimeout(
-          `${ORACLE_AUDIO_BRIDGE}/prepare-sync?q=${encodeURIComponent(nextQ)}${
-            nextDur > 0 ? `&dur=${nextDur}` : ''
-          }`,
-          54000
-        ).catch(() => {});
-      }
-    }
 
     let loadTimeout: number | null = null;
 
@@ -646,14 +640,16 @@ export default function App() {
     }, 200);
   };
 
-  const playTrack = (track: Track, list: Track[]) => {
+  const playTrack = (track: Track, list: Track[], permanent = false) => {
     clearCrossfade();
     consecutiveErrorsRef.current = 0;
     autoAdvanceRef.current = false;
+    saveQueueRef.current = permanent;
+    warmedNextKeyRef.current = null;
 
     const idx = list.findIndex((t) => t.id === track.id);
     const resolvedIdx = idx >= 0 ? idx : 0;
-    const streamUrl = buildStreamUrl(track);
+    const streamUrl = buildStreamUrl(track, permanent);
     const active = getActiveAudio();
     const standby = getStandbyAudio();
     if (standby && !isAppleTouchDevice() && !document.hidden) {
@@ -718,6 +714,8 @@ export default function App() {
   const isLiked = (id: string) => favorites.some((t) => t.id === id);
 
   const toggleLike = (track: Track) => {
+    const adding = !favorites.some((t) => t.id === track.id);
+    if (adding) pinTrackOnOracle(track);
     setFavorites((prev) =>
       prev.some((t) => t.id === track.id)
         ? prev.filter((t) => t.id !== track.id)
@@ -864,6 +862,7 @@ export default function App() {
 
     if (playlistDialog.mode === 'create-with-track') {
       const { track } = playlistDialog;
+      pinTrackOnOracle(track);
       const newPl: Playlist = {
         id: Date.now().toString(),
         name: trimmed,
@@ -967,6 +966,7 @@ export default function App() {
   };
 
   const addTrackToPlaylistById = (playlistId: string, track: Track) => {
+    pinTrackOnOracle(track);
     let targetName = '';
     let alreadyIn = false;
     updatePlaylists((prev) =>
@@ -1021,6 +1021,35 @@ export default function App() {
             const cur = e.currentTarget.currentTime;
             const dur = e.currentTarget.duration;
             setCurrentTime(cur);
+
+            // Only pre-warm next track after user actually listens past 40s (avoids downloading skipped trials)
+            const { queue: q, currentIndex: idx } = queueStateRef.current;
+            const curTrack = idx >= 0 ? q[idx] : null;
+            const curKey = curTrack ? `${curTrack.id}:${idx}` : '';
+            if (
+              q.length > 1 &&
+              curTrack &&
+              warmedNextKeyRef.current !== curKey &&
+              Number.isFinite(dur) &&
+              dur > 10 &&
+              cur >= Math.min(40, dur * 0.5)
+            ) {
+              warmedNextKeyRef.current = curKey;
+              const nextTrack = q[(idx + 1) % q.length];
+              if (nextTrack) {
+                const nextQ = `${nextTrack.title} ${nextTrack.artist} audio`;
+                const nextDur = nextTrack.durationMs
+                  ? Math.round(nextTrack.durationMs / 1000)
+                  : 0;
+                fetchWithTimeout(
+                  `${ORACLE_AUDIO_BRIDGE}/prepare-sync?q=${encodeURIComponent(nextQ)}${
+                    nextDur > 0 ? `&dur=${nextDur}` : ''
+                  }${saveQueueRef.current ? '&save=1' : ''}`,
+                  54000
+                ).catch(() => {});
+              }
+            }
+
             if (
               canRunCrossfade() &&
               !crossfadingRef.current &&
@@ -1478,7 +1507,7 @@ export default function App() {
                     const shuffled = [...activePlaylist.tracks].sort(
                       () => Math.random() - 0.5
                     );
-                    playTrack(shuffled[0], shuffled);
+                    playTrack(shuffled[0], shuffled, true);
                   };
 
                   return (
@@ -1498,7 +1527,8 @@ export default function App() {
                               onClick={() =>
                                 playTrack(
                                   activePlaylist.tracks[0],
-                                  activePlaylist.tracks
+                                  activePlaylist.tracks,
+                                  true
                                 )
                               }
                             >
@@ -1526,7 +1556,7 @@ export default function App() {
                               className="track-row"
                               onClick={() => {
                                 if (!editingPlaylist) {
-                                  playTrack(track, activePlaylist.tracks);
+                                  playTrack(track, activePlaylist.tracks, true);
                                 }
                               }}
                             >
@@ -1791,7 +1821,8 @@ export default function App() {
                             onClick={() =>
                               playTrack(
                                 track,
-                                allSavedSongs.filter((t) => t.artist === selectedArtist)
+                                allSavedSongs.filter((t) => t.artist === selectedArtist),
+                                true
                               )
                             }
                           >
@@ -1855,7 +1886,8 @@ export default function App() {
                             onClick={() =>
                               playTrack(
                                 track,
-                                allSavedSongs.filter((t) => t.album === selectedAlbum)
+                                allSavedSongs.filter((t) => t.album === selectedAlbum),
+                                true
                               )
                             }
                           >
@@ -1921,7 +1953,7 @@ export default function App() {
                       <div
                         key={track.id}
                         className="track-row"
-                        onClick={() => playTrack(track, allSavedSongs)}
+                        onClick={() => playTrack(track, allSavedSongs, true)}
                       >
                         <img
                           className="track-art"

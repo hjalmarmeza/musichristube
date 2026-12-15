@@ -2,11 +2,13 @@ import http from 'node:http';
 import { execFile } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import {
+  copyFileSync,
   createReadStream,
   existsSync,
   mkdirSync,
   readdirSync,
   readFileSync,
+  renameSync,
   statSync,
   unlinkSync,
   utimesSync,
@@ -23,8 +25,11 @@ const COOKIES_PATH = '/home/ubuntu/musichristube-audio/cookies.txt';
 const ANDROID_URL_FILE = '/home/ubuntu/musichristube-audio/android_url.txt';
 const REGISTER_SECRET = 'mct-bridge-2026';
 const CACHE_DIR = '/home/ubuntu/musichristube-audio/cache';
+const TEMP_CACHE_DIR = '/home/ubuntu/musichristube-audio/temp_cache';
 const SHARES_DIR = '/home/ubuntu/musichristube-audio/shares';
 const MAX_CACHE_BYTES = Math.floor(10 * 1024 * 1024 * 1024); // 10 GB
+const MAX_TEMP_BYTES = Math.floor(200 * 1024 * 1024); // 200 MB temp buffer for search trials
+const TEMP_TTL_MS = 6 * 60 * 60 * 1000; // 6 hours
 
 let androidExtractorUrl = '';
 try {
@@ -34,6 +39,7 @@ try {
 } catch {}
 
 mkdirSync(CACHE_DIR, { recursive: true });
+mkdirSync(TEMP_CACHE_DIR, { recursive: true });
 mkdirSync(SHARES_DIR, { recursive: true });
 
 const inFlight = new Map();
@@ -99,9 +105,9 @@ function normalizeKey(query) {
     .trim();
 }
 
-function findCachedFile(hash) {
+function findCachedFileInDir(dir, hash) {
   for (const ext of ['m4a', 'mp4', 'webm', 'opus']) {
-    const p = path.join(CACHE_DIR, `${hash}.${ext}`);
+    const p = path.join(dir, `${hash}.${ext}`);
     if (existsSync(p)) {
       try {
         const now = new Date();
@@ -111,6 +117,69 @@ function findCachedFile(hash) {
     }
   }
   return null;
+}
+
+function findCachedFile(hash) {
+  const perm = findCachedFileInDir(CACHE_DIR, hash);
+  if (perm) return { ...perm, isTemp: false };
+  const temp = findCachedFileInDir(TEMP_CACHE_DIR, hash);
+  if (temp) return { ...temp, isTemp: true };
+  return null;
+}
+
+function promoteTempToPermanent(hash) {
+  const perm = findCachedFileInDir(CACHE_DIR, hash);
+  if (perm) return perm;
+  const temp = findCachedFileInDir(TEMP_CACHE_DIR, hash);
+  if (!temp) return null;
+  const dest = path.join(CACHE_DIR, `${hash}.${temp.ext}`);
+  try {
+    renameSync(temp.filePath, dest);
+  } catch {
+    copyFileSync(temp.filePath, dest);
+    try {
+      unlinkSync(temp.filePath);
+    } catch {}
+  }
+  pruneCacheIfNeeded();
+  return { filePath: dest, ext: temp.ext };
+}
+
+function pruneTempCacheIfNeeded() {
+  try {
+    const cutoff = Date.now() - TEMP_TTL_MS;
+    const files = readdirSync(TEMP_CACHE_DIR)
+      .map((name) => {
+        const full = path.join(TEMP_CACHE_DIR, name);
+        const st = statSync(full);
+        return { full, size: st.size, mtimeMs: st.mtimeMs };
+      })
+      .sort((a, b) => a.mtimeMs - b.mtimeMs);
+
+    const remaining = [];
+    for (const f of files) {
+      if (f.mtimeMs < cutoff) {
+        try {
+          unlinkSync(f.full);
+        } catch {}
+      } else {
+        remaining.push(f);
+      }
+    }
+
+    let totalBytes = remaining.reduce((sum, f) => sum + f.size, 0);
+    while (totalBytes > MAX_TEMP_BYTES && remaining.length > 0) {
+      const oldest = remaining.shift();
+      if (oldest) {
+        try {
+          unlinkSync(oldest.full);
+        } catch {}
+        totalBytes -= oldest.size;
+      }
+    }
+  } catch {
+    // ignore cleanup errors
+  }
 }
 
 function pruneCacheIfNeeded() {
@@ -163,17 +232,35 @@ async function normalizeToIosM4a(rawPath, finalM4aPath) {
   }
 }
 
-async function resolveAudioFile(query, targetDurSec = 0) {
+async function resolveAudioFile(query, targetDurSec = 0, savePermanent = false) {
   const key = normalizeKey(query);
   const hash = createHash('sha1').update(key).digest('hex');
 
-  const existing = findCachedFile(hash);
-  if (existing) return existing;
+  const permExisting = findCachedFileInDir(CACHE_DIR, hash);
+  if (permExisting) return permExisting;
 
-  if (inFlight.has(hash)) return inFlight.get(hash);
+  const tempExisting = findCachedFileInDir(TEMP_CACHE_DIR, hash);
+  if (tempExisting) {
+    if (savePermanent) {
+      return promoteTempToPermanent(hash) || tempExisting;
+    }
+    return tempExisting;
+  }
+
+  if (inFlight.has(hash)) {
+    const res = await inFlight.get(hash);
+    if (savePermanent) {
+      return promoteTempToPermanent(hash) || res;
+    }
+    return res;
+  }
+
+  const targetDir = savePermanent ? CACHE_DIR : TEMP_CACHE_DIR;
+  const finalizeCache = () =>
+    savePermanent ? pruneCacheIfNeeded() : pruneTempCacheIfNeeded();
 
   const promise = (async () => {
-    const finalM4a = path.join(CACHE_DIR, `${hash}.m4a`);
+    const finalM4a = path.join(targetDir, `${hash}.m4a`);
 
     // 1. Try outbound Android home-Wi-Fi bridge first (no incoming tunnel needed)
     if (isAndroidBridgeOnline()) {
@@ -181,10 +268,10 @@ async function resolveAudioFile(query, targetDurSec = 0) {
         const { buf, ext } = await dispatchJobToAndroid(query, targetDurSec);
         if (buf.length > 10000) {
           const safeExt = ['m4a', 'mp4', 'webm', 'opus'].includes(ext) ? ext : 'm4a';
-          const rawPath = path.join(CACHE_DIR, `${hash}.raw.${safeExt}`);
+          const rawPath = path.join(targetDir, `${hash}.raw.${safeExt}`);
           writeFileSync(rawPath, buf);
           await normalizeToIosM4a(rawPath, finalM4a);
-          pruneCacheIfNeeded();
+          finalizeCache();
           return { filePath: finalM4a, ext: 'm4a' };
         }
       } catch (err) {
@@ -206,10 +293,10 @@ async function resolveAudioFile(query, targetDurSec = 0) {
             : 'm4a';
           const buf = Buffer.from(await res.arrayBuffer());
           if (buf.length > 10000) {
-            const rawPath = path.join(CACHE_DIR, `${hash}.raw.${ext}`);
+            const rawPath = path.join(targetDir, `${hash}.raw.${ext}`);
             writeFileSync(rawPath, buf);
             await normalizeToIosM4a(rawPath, finalM4a);
-            pruneCacheIfNeeded();
+            finalizeCache();
             return { filePath: finalM4a, ext: 'm4a' };
           }
         } else {
@@ -221,8 +308,8 @@ async function resolveAudioFile(query, targetDurSec = 0) {
       }
     }
 
-    // 2. Fallback to local yt-dlp
-    const outTemplate = path.join(CACHE_DIR, `${hash}.raw.%(ext)s`);
+    // 3. Fallback to local yt-dlp
+    const outTemplate = path.join(targetDir, `${hash}.raw.%(ext)s`);
     const args = [
       '--ignore-config',
       '--js-runtimes',
@@ -247,7 +334,7 @@ async function resolveAudioFile(query, targetDurSec = 0) {
 
     let rawDownloaded = null;
     for (const ext of ['m4a', 'mp4', 'webm', 'opus']) {
-      const p = path.join(CACHE_DIR, `${hash}.raw.${ext}`);
+      const p = path.join(targetDir, `${hash}.raw.${ext}`);
       if (existsSync(p)) {
         rawDownloaded = p;
         break;
@@ -255,7 +342,7 @@ async function resolveAudioFile(query, targetDurSec = 0) {
     }
     if (!rawDownloaded) throw new Error('Audio download failed');
     await normalizeToIosM4a(rawDownloaded, finalM4a);
-    pruneCacheIfNeeded();
+    finalizeCache();
     return { filePath: finalM4a, ext: 'm4a' };
   })().finally(() => {
     inFlight.delete(hash);
@@ -278,7 +365,7 @@ async function processWarmQueue() {
       continue;
     }
     try {
-      await resolveAudioFile(q);
+      await resolveAudioFile(q, 0, true);
     } catch {
       // skip failed track
     }
@@ -318,11 +405,22 @@ const server = http.createServer(async (req, res) => {
   if (urlObj.pathname === '/health') {
     let usedBytes = 0;
     let fileCount = 0;
+    let tempBytes = 0;
+    let tempCount = 0;
     try {
       const names = readdirSync(CACHE_DIR);
       fileCount = names.length;
       usedBytes = names.reduce(
         (acc, n) => acc + statSync(path.join(CACHE_DIR, n)).size,
+        0
+      );
+    } catch {}
+    try {
+      pruneTempCacheIfNeeded();
+      const tNames = readdirSync(TEMP_CACHE_DIR);
+      tempCount = tNames.length;
+      tempBytes = tNames.reduce(
+        (acc, n) => acc + statSync(path.join(TEMP_CACHE_DIR, n)).size,
         0
       );
     } catch {}
@@ -336,6 +434,8 @@ const server = http.createServer(async (req, res) => {
         cachedTracks: fileCount,
         usedMB: Math.round((usedBytes / (1024 * 1024)) * 10) / 10,
         limitMB: Math.round(MAX_CACHE_BYTES / (1024 * 1024)),
+        tempTracks: tempCount,
+        tempMB: Math.round((tempBytes / (1024 * 1024)) * 10) / 10,
       })
     );
     return;
@@ -565,6 +665,7 @@ const server = http.createServer(async (req, res) => {
   if (urlObj.pathname === '/prepare-sync') {
     const q = urlObj.searchParams.get('q');
     const dur = Number(urlObj.searchParams.get('dur') || 0);
+    const save = urlObj.searchParams.get('save') === '1';
     if (!q) {
       res.writeHead(400, { 'Content-Type': 'application/json' });
       res.end(JSON.stringify({ error: 'Missing q' }));
@@ -574,13 +675,28 @@ const server = http.createServer(async (req, res) => {
       const key = normalizeKey(q);
       const hash = createHash('sha1').update(key).digest('hex');
       const wasCached = Boolean(findCachedFile(hash));
-      await resolveAudioFile(q, dur);
+      await resolveAudioFile(q, dur, save);
       res.writeHead(200, { 'Content-Type': 'application/json' });
       res.end(JSON.stringify({ ready: true, cached: wasCached }));
     } catch (err) {
       res.writeHead(500, { 'Content-Type': 'application/json' });
       res.end(JSON.stringify({ ready: false, error: err?.message || 'Failed' }));
     }
+    return;
+  }
+
+  if (urlObj.pathname === '/pin-track') {
+    const q = urlObj.searchParams.get('q');
+    if (!q) {
+      res.writeHead(400, { 'Content-Type': 'application/json' });
+      res.end(JSON.stringify({ error: 'Missing q' }));
+      return;
+    }
+    const key = normalizeKey(q);
+    const hash = createHash('sha1').update(key).digest('hex');
+    const promoted = promoteTempToPermanent(hash);
+    res.writeHead(200, { 'Content-Type': 'application/json' });
+    res.end(JSON.stringify({ ok: true, pinned: Boolean(promoted) }));
     return;
   }
 
@@ -737,6 +853,7 @@ const server = http.createServer(async (req, res) => {
   if (urlObj.pathname === '/stream') {
     const q = urlObj.searchParams.get('q');
     const dur = Number(urlObj.searchParams.get('dur') || 0);
+    const save = urlObj.searchParams.get('save') === '1';
     if (!q) {
       res.writeHead(400, { 'Content-Type': 'application/json' });
       res.end(JSON.stringify({ error: 'Missing q parameter' }));
@@ -744,7 +861,7 @@ const server = http.createServer(async (req, res) => {
     }
 
     try {
-      const { filePath, ext } = await resolveAudioFile(q, dur);
+      const { filePath, ext } = await resolveAudioFile(q, dur, save);
       const stat = statSync(filePath);
       const total = stat.size;
       const contentType = MIME_MAP[ext] || 'audio/mp4';
