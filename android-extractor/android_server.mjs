@@ -41,60 +41,29 @@ function findDownloaded(hash) {
   return null;
 }
 
-async function pickCandidateTargets(query, targetDurSec) {
-  try {
-    const { stdout } = await execFileAsync(
-      'yt-dlp',
-      [
-        '--flat-playlist',
-        '--no-warnings',
-        '--force-ipv4',
-        '--socket-timeout',
-        '8',
-        '--print',
-        '%(id)s\t%(duration)s',
-        `ytsearch3:${query}`,
-      ],
-      { timeout: 12000, maxBuffer: 1024 * 1024 }
-    );
-    const candidates = stdout
-      .trim()
-      .split('\n')
-      .map((line) => {
-        const [id, dur] = line.split('\t');
-        return { id: id?.trim(), dur: Number(dur || 0) };
-      })
-      .filter((c) => c.id && c.dur > 25 && c.dur < 900);
-
-    if (candidates.length > 0) {
-      if (targetDurSec && targetDurSec > 0) {
-        candidates.sort(
-          (a, b) => Math.abs(a.dur - targetDurSec) - Math.abs(b.dur - targetDurSec)
-        );
-      }
-      return candidates
-        .slice(0, 2)
-        .map((c) => `https://www.youtube.com/watch?v=${c.id}`);
-    }
-  } catch {
-    // fallback to ytsearch1
-  }
-  return [`ytsearch1:${query}`];
-}
-
 async function tryYtDlp(args, hash) {
   cleanupHashFiles(hash);
-  await execFileAsync('yt-dlp', args, {
-    timeout: 36000,
-    maxBuffer: 2 * 1024 * 1024,
-  });
+  try {
+    await execFileAsync('yt-dlp', args, {
+      timeout: 32000,
+      maxBuffer: 2 * 1024 * 1024,
+    });
+  } catch (err) {
+    // yt-dlp exits with code 101 when --max-downloads 1 succeeds
+    const dlOnMax = findDownloaded(hash);
+    if (dlOnMax) return dlOnMax;
+    throw err;
+  }
   const dl = findDownloaded(hash);
   if (!dl) throw new Error('Download produced no file');
   return dl;
 }
 
 async function downloadBestAudio(query, dur, hash, outTemplate) {
-  const targets = await pickCandidateTargets(query, dur);
+  const minDur = dur > 20 ? Math.max(25, Math.round(dur * 0.65)) : 25;
+  const maxDur = dur > 20 ? Math.min(900, Math.round(dur * 1.45)) : 720;
+  const durFilter = `duration > ${minDur} & duration < ${maxDur}`;
+
   const jsFlags = [
     '--js-runtimes',
     `node:${process.execPath}`,
@@ -102,38 +71,50 @@ async function downloadBestAudio(query, dur, hash, outTemplate) {
     'ejs:github',
   ];
   const baseFlags = [
-    '--no-playlist',
     '--no-warnings',
     '--force-ipv4',
     '--socket-timeout',
-    '10',
+    '8',
     '--retries',
     '2',
+    '--concurrent-fragments',
+    '4',
     ...jsFlags,
   ];
 
+  const attempts = [
+    [
+      ...baseFlags,
+      '--match-filters',
+      durFilter,
+      '--max-downloads',
+      '1',
+      '-f',
+      'bestaudio[ext=m4a][abr<=160]/bestaudio[ext=m4a]/bestaudio/best',
+      '-o',
+      outTemplate,
+      `ytsearch3:${query}`,
+    ],
+    [
+      ...baseFlags,
+      '--no-playlist',
+      '--extractor-args',
+      'youtube:player_client=android_vr,tv,web_embedded',
+      '-f',
+      'bestaudio/best',
+      '-o',
+      outTemplate,
+      `ytsearch1:${query}`,
+    ],
+  ];
+
   let lastErr = null;
-  for (const target of targets) {
-    const attempts = [
-      [...baseFlags, '-f', 'bestaudio[ext=m4a]/bestaudio/best', '-o', outTemplate, target],
-      [
-        ...baseFlags,
-        '--extractor-args',
-        'youtube:player_client=android_vr,tv,web_embedded',
-        '-f',
-        'bestaudio/best',
-        '-o',
-        outTemplate,
-        target,
-      ],
-    ];
-    for (const args of attempts) {
-      try {
-        return await tryYtDlp(args, hash);
-      } catch (err) {
-        lastErr = err;
-        cleanupHashFiles(hash);
-      }
+  for (const args of attempts) {
+    try {
+      return await tryYtDlp(args, hash);
+    } catch (err) {
+      lastErr = err;
+      cleanupHashFiles(hash);
     }
   }
   throw lastErr || new Error('yt-dlp failed');

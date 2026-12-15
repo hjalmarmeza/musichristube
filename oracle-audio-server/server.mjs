@@ -141,6 +141,8 @@ async function normalizeToIosM4a(rawPath, finalM4aPath) {
     'ffmpeg',
     [
       '-y',
+      '-threads',
+      '0',
       '-i',
       rawPath,
       '-vn',
