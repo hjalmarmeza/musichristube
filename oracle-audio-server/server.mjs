@@ -28,8 +28,8 @@ const CACHE_DIR = '/home/ubuntu/musichristube-audio/cache';
 const TEMP_CACHE_DIR = '/home/ubuntu/musichristube-audio/temp_cache';
 const SHARES_DIR = '/home/ubuntu/musichristube-audio/shares';
 const MAX_CACHE_BYTES = Math.floor(10 * 1024 * 1024 * 1024); // 10 GB
-const MAX_TEMP_BYTES = Math.floor(200 * 1024 * 1024); // 200 MB temp buffer for search trials
-const TEMP_TTL_MS = 6 * 60 * 60 * 1000; // 6 hours
+const MAX_TEMP_FILES = 2; // Keep at most current + next buffered search track (~5 MB)
+const TEMP_TTL_MS = 30 * 60 * 1000; // 30 minutes
 
 let androidExtractorUrl = '';
 try {
@@ -167,14 +167,12 @@ function pruneTempCacheIfNeeded() {
       }
     }
 
-    let totalBytes = remaining.reduce((sum, f) => sum + f.size, 0);
-    while (totalBytes > MAX_TEMP_BYTES && remaining.length > 0) {
+    while (remaining.length > MAX_TEMP_FILES) {
       const oldest = remaining.shift();
       if (oldest) {
         try {
           unlinkSync(oldest.full);
         } catch {}
-        totalBytes -= oldest.size;
       }
     }
   } catch {

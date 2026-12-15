@@ -714,8 +714,6 @@ export default function App() {
   const isLiked = (id: string) => favorites.some((t) => t.id === id);
 
   const toggleLike = (track: Track) => {
-    const adding = !favorites.some((t) => t.id === track.id);
-    if (adding) pinTrackOnOracle(track);
     setFavorites((prev) =>
       prev.some((t) => t.id === track.id)
         ? prev.filter((t) => t.id !== track.id)
@@ -1822,7 +1820,7 @@ export default function App() {
                               playTrack(
                                 track,
                                 allSavedSongs.filter((t) => t.artist === selectedArtist),
-                                true
+                                playlists.some((p) => p.tracks.some((pt) => pt.id === track.id))
                               )
                             }
                           >
@@ -1887,7 +1885,7 @@ export default function App() {
                               playTrack(
                                 track,
                                 allSavedSongs.filter((t) => t.album === selectedAlbum),
-                                true
+                                playlists.some((p) => p.tracks.some((pt) => pt.id === track.id))
                               )
                             }
                           >
@@ -1953,7 +1951,13 @@ export default function App() {
                       <div
                         key={track.id}
                         className="track-row"
-                        onClick={() => playTrack(track, allSavedSongs, true)}
+                        onClick={() =>
+                          playTrack(
+                            track,
+                            allSavedSongs,
+                            playlists.some((p) => p.tracks.some((pt) => pt.id === track.id))
+                          )
+                        }
                       >
                         <img
                           className="track-art"
