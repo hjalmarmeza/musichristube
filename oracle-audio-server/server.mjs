@@ -28,7 +28,7 @@ const CACHE_DIR = '/home/ubuntu/musichristube-audio/cache';
 const TEMP_CACHE_DIR = '/home/ubuntu/musichristube-audio/temp_cache';
 const SHARES_DIR = '/home/ubuntu/musichristube-audio/shares';
 const MAX_CACHE_BYTES = Math.floor(10 * 1024 * 1024 * 1024); // 10 GB
-const MAX_TEMP_FILES = 6; // Tiny rolling temp buffer (~15 MB) safe for multiple simultaneous family searches
+const MAX_TEMP_FILES = 40; // ~95 MB max rolling temp buffer safe for 15+ simultaneous searches
 const TEMP_TTL_MS = 30 * 60 * 1000; // 30 minutes
 
 let androidExtractorUrl = '';
@@ -78,7 +78,7 @@ function flushPendingJobToWaiter() {
   }
 }
 
-function dispatchJobToAndroid(query, dur = 0) {
+function dispatchJobToAndroid(query, dur = 0, priority = 'high') {
   return new Promise((resolve, reject) => {
     const jobId = createHash('sha1')
       .update(`${query}-${Date.now()}-${Math.random()}`)
@@ -90,10 +90,14 @@ function dispatchJobToAndroid(query, dur = 0) {
       if (idx >= 0) androidPendingJobs.splice(idx, 1);
       androidActiveJobs.delete(jobId);
       reject(new Error('Android bridge timeout'));
-    }, 55000);
+    }, 90000);
 
     const job = { jobId, query, dur: Math.round(dur || 0), resolve, reject, timer };
-    androidPendingJobs.push(job);
+    if (priority === 'high') {
+      androidPendingJobs.unshift(job);
+    } else {
+      androidPendingJobs.push(job);
+    }
     flushPendingJobToWaiter();
   });
 }
@@ -230,7 +234,12 @@ async function normalizeToIosM4a(rawPath, finalM4aPath) {
   }
 }
 
-async function resolveAudioFile(query, targetDurSec = 0, savePermanent = false) {
+async function resolveAudioFile(
+  query,
+  targetDurSec = 0,
+  savePermanent = false,
+  priority = 'high'
+) {
   const key = normalizeKey(query);
   const hash = createHash('sha1').update(key).digest('hex');
 
@@ -263,7 +272,7 @@ async function resolveAudioFile(query, targetDurSec = 0, savePermanent = false) 
     // 1. Try outbound Android home-Wi-Fi bridge first (no incoming tunnel needed)
     if (isAndroidBridgeOnline()) {
       try {
-        const { buf, ext } = await dispatchJobToAndroid(query, targetDurSec);
+        const { buf, ext } = await dispatchJobToAndroid(query, targetDurSec, priority);
         if (buf.length > 10000) {
           const safeExt = ['m4a', 'mp4', 'webm', 'opus'].includes(ext) ? ext : 'm4a';
           const rawPath = path.join(targetDir, `${hash}.raw.${safeExt}`);
@@ -363,7 +372,7 @@ async function processWarmQueue() {
       continue;
     }
     try {
-      await resolveAudioFile(q, 0, true);
+      await resolveAudioFile(q, 0, true, 'low');
     } catch {
       // skip failed track
     }
@@ -673,7 +682,12 @@ const server = http.createServer(async (req, res) => {
       const key = normalizeKey(q);
       const hash = createHash('sha1').update(key).digest('hex');
       const wasCached = Boolean(findCachedFile(hash));
-      await resolveAudioFile(q, dur, save);
+      if (!wasCached && androidPendingJobs.length >= 4) {
+        res.writeHead(200, { 'Content-Type': 'application/json' });
+        res.end(JSON.stringify({ ready: false, busy: true }));
+        return;
+      }
+      await resolveAudioFile(q, dur, save, 'low');
       res.writeHead(200, { 'Content-Type': 'application/json' });
       res.end(JSON.stringify({ ready: true, cached: wasCached }));
     } catch (err) {
@@ -859,7 +873,7 @@ const server = http.createServer(async (req, res) => {
     }
 
     try {
-      const { filePath, ext } = await resolveAudioFile(q, dur, save);
+      const { filePath, ext } = await resolveAudioFile(q, dur, save, 'high');
       const stat = statSync(filePath);
       const total = stat.size;
       const contentType = MIME_MAP[ext] || 'audio/mp4';
