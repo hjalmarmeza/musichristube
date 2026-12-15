@@ -6,6 +6,7 @@ import {
   existsSync,
   mkdirSync,
   readdirSync,
+  readFileSync,
   unlinkSync,
 } from 'node:fs';
 import path from 'node:path';
@@ -14,6 +15,9 @@ import { promisify } from 'node:util';
 const execFileAsync = promisify(execFile);
 
 const PORT = Number(process.env.PORT || 3891);
+const ORACLE_URL =
+  process.env.ORACLE_URL || 'https://ricky-numerical-provisions-alpha.trycloudflare.com';
+const SECRET = 'mct-bridge-2026';
 const TMP_DIR = '/data/data/com.termux/files/usr/tmp/mct_tmp';
 mkdirSync(TMP_DIR, { recursive: true });
 
@@ -188,4 +192,92 @@ const server = http.createServer(async (req, res) => {
 
 server.listen(PORT, '127.0.0.1', () => {
   console.log(`Android extractor listening on 127.0.0.1:${PORT}`);
+  startAndroidBridgeWorker();
 });
+
+async function startAndroidBridgeWorker() {
+  console.log('Conectando directamente con Oracle (sin tunel externo)...');
+  let announcedConnected = false;
+
+  while (true) {
+    try {
+      const pollRes = await fetch(
+        `${ORACLE_URL}/android-poll?secret=${encodeURIComponent(SECRET)}`,
+        { signal: AbortSignal.timeout(32000) }
+      );
+
+      if (!announcedConnected && (pollRes.status === 200 || pollRes.status === 204)) {
+        announcedConnected = true;
+        console.log('============================================');
+        console.log('CONECTADO DIRECTAMENTE A ORACLE');
+        console.log('Ya puedes minimizar Termux y usar MusichrisTube.');
+        console.log('============================================');
+      }
+
+      if (pollRes.status === 204) {
+        continue;
+      }
+
+      if (!pollRes.ok) {
+        console.warn(`[poll] HTTP ${pollRes.status}`);
+        await new Promise((r) => setTimeout(r, 3000));
+        continue;
+      }
+
+      const data = await pollRes.json();
+      const job = data?.job;
+      if (!job?.jobId || !job?.query) {
+        continue;
+      }
+
+      const hash = createHash('sha1')
+        .update(job.query.toLowerCase().trim())
+        .digest('hex');
+      const outTemplate = path.join(TMP_DIR, `${hash}.%(ext)s`);
+
+      try {
+        console.log(`[descarga] ${job.query}`);
+        const { found, foundExt } = await downloadBestAudio(
+          job.query,
+          job.dur || 0,
+          hash,
+          outTemplate
+        );
+        const audioBuf = readFileSync(found);
+        cleanupHashFiles(hash);
+
+        const upRes = await fetch(
+          `${ORACLE_URL}/android-upload?jobId=${encodeURIComponent(
+            job.jobId
+          )}&ext=${encodeURIComponent(foundExt)}&secret=${encodeURIComponent(SECRET)}`,
+          {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/octet-stream' },
+            body: audioBuf,
+            signal: AbortSignal.timeout(35000),
+          }
+        );
+        console.log(`[ok] ${job.query} (${Math.round(audioBuf.length / 1024)} KB, HTTP ${upRes.status})`);
+      } catch (err) {
+        cleanupHashFiles(hash);
+        const msg = err?.message || 'yt-dlp failed';
+        console.warn(`[error] ${job.query}: ${msg}`);
+        await fetch(
+          `${ORACLE_URL}/android-error?jobId=${encodeURIComponent(
+            job.jobId
+          )}&secret=${encodeURIComponent(SECRET)}`,
+          {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ error: msg }),
+            signal: AbortSignal.timeout(10000),
+          }
+        ).catch(() => {});
+      }
+    } catch (err) {
+      announcedConnected = false;
+      console.warn(`[reconectando] ${err?.message || err}`);
+      await new Promise((r) => setTimeout(r, 2500));
+    }
+  }
+}

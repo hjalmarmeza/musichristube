@@ -40,6 +40,58 @@ const inFlight = new Map();
 const warmQueue = [];
 let warming = false;
 
+let lastAndroidPollMs = 0;
+let waitingPollRes = null;
+let waitingPollTimer = null;
+const androidPendingJobs = [];
+const androidActiveJobs = new Map();
+
+function isAndroidBridgeOnline() {
+  return Date.now() - lastAndroidPollMs < 40000;
+}
+
+function flushPendingJobToWaiter() {
+  if (!waitingPollRes || androidPendingJobs.length === 0) return false;
+  const res = waitingPollRes;
+  waitingPollRes = null;
+  if (waitingPollTimer) {
+    clearTimeout(waitingPollTimer);
+    waitingPollTimer = null;
+  }
+  const job = androidPendingJobs.shift();
+  if (!job) return false;
+  androidActiveJobs.set(job.jobId, job);
+  try {
+    res.writeHead(200, { 'Content-Type': 'application/json' });
+    res.end(JSON.stringify({ job: { jobId: job.jobId, query: job.query, dur: job.dur } }));
+    return true;
+  } catch {
+    androidActiveJobs.delete(job.jobId);
+    androidPendingJobs.unshift(job);
+    return false;
+  }
+}
+
+function dispatchJobToAndroid(query, dur = 0) {
+  return new Promise((resolve, reject) => {
+    const jobId = createHash('sha1')
+      .update(`${query}-${Date.now()}-${Math.random()}`)
+      .digest('hex')
+      .slice(0, 12);
+
+    const timer = setTimeout(() => {
+      const idx = androidPendingJobs.findIndex((j) => j.jobId === jobId);
+      if (idx >= 0) androidPendingJobs.splice(idx, 1);
+      androidActiveJobs.delete(jobId);
+      reject(new Error('Android bridge timeout'));
+    }, 55000);
+
+    const job = { jobId, query, dur: Math.round(dur || 0), resolve, reject, timer };
+    androidPendingJobs.push(job);
+    flushPendingJobToWaiter();
+  });
+}
+
 function normalizeKey(query) {
   return query
     .toLowerCase()
@@ -121,8 +173,25 @@ async function resolveAudioFile(query, targetDurSec = 0) {
   const promise = (async () => {
     const finalM4a = path.join(CACHE_DIR, `${hash}.m4a`);
 
-    // 1. Try Android home-Wi-Fi extractor first (no YouTube datacenter bot block)
-    if (androidExtractorUrl) {
+    // 1. Try outbound Android home-Wi-Fi bridge first (no incoming tunnel needed)
+    if (isAndroidBridgeOnline()) {
+      try {
+        const { buf, ext } = await dispatchJobToAndroid(query, targetDurSec);
+        if (buf.length > 10000) {
+          const safeExt = ['m4a', 'mp4', 'webm', 'opus'].includes(ext) ? ext : 'm4a';
+          const rawPath = path.join(CACHE_DIR, `${hash}.raw.${safeExt}`);
+          writeFileSync(rawPath, buf);
+          await normalizeToIosM4a(rawPath, finalM4a);
+          pruneCacheIfNeeded();
+          return { filePath: finalM4a, ext: 'm4a' };
+        }
+      } catch (err) {
+        console.warn(`[android-bridge] failed for "${query}": ${err?.message || err}`);
+      }
+    }
+
+    // 2. Try legacy registered Android tunnel URL if configured
+    if (androidExtractorUrl && !isAndroidBridgeOnline()) {
       try {
         const res = await fetch(
           `${androidExtractorUrl}/fetch?q=${encodeURIComponent(query)}&dur=${Math.round(targetDurSec || 0)}`,
@@ -260,12 +329,141 @@ const server = http.createServer(async (req, res) => {
       JSON.stringify({
         ok: true,
         hasCookies: existsSync(COOKIES_PATH),
-        androidConfigured: Boolean(androidExtractorUrl),
+        androidConfigured: isAndroidBridgeOnline() || Boolean(androidExtractorUrl),
+        androidOnline: isAndroidBridgeOnline(),
         cachedTracks: fileCount,
         usedMB: Math.round((usedBytes / (1024 * 1024)) * 10) / 10,
         limitMB: Math.round(MAX_CACHE_BYTES / (1024 * 1024)),
       })
     );
+    return;
+  }
+
+  if (urlObj.pathname === '/android-poll' && req.method === 'GET') {
+    const secret = urlObj.searchParams.get('secret');
+    if (secret !== REGISTER_SECRET) {
+      res.writeHead(403, { 'Content-Type': 'application/json' });
+      res.end(JSON.stringify({ error: 'Forbidden' }));
+      return;
+    }
+
+    lastAndroidPollMs = Date.now();
+    if (androidPendingJobs.length > 0) {
+      const job = androidPendingJobs.shift();
+      if (job) {
+        androidActiveJobs.set(job.jobId, job);
+        res.writeHead(200, { 'Content-Type': 'application/json' });
+        res.end(
+          JSON.stringify({ job: { jobId: job.jobId, query: job.query, dur: job.dur } })
+        );
+        return;
+      }
+    }
+
+    if (waitingPollRes && waitingPollRes !== res) {
+      if (waitingPollTimer) {
+        clearTimeout(waitingPollTimer);
+        waitingPollTimer = null;
+      }
+      try {
+        waitingPollRes.writeHead(204);
+        waitingPollRes.end();
+      } catch {}
+    }
+
+    waitingPollRes = res;
+    waitingPollTimer = setTimeout(() => {
+      if (waitingPollRes === res) {
+        waitingPollRes = null;
+        waitingPollTimer = null;
+        try {
+          res.writeHead(204);
+          res.end();
+        } catch {}
+      }
+    }, 25000);
+
+    req.on('close', () => {
+      if (waitingPollRes === res) {
+        waitingPollRes = null;
+        if (waitingPollTimer) {
+          clearTimeout(waitingPollTimer);
+          waitingPollTimer = null;
+        }
+      }
+    });
+    return;
+  }
+
+  if (urlObj.pathname === '/android-upload' && req.method === 'POST') {
+    const secret = urlObj.searchParams.get('secret');
+    const jobId = urlObj.searchParams.get('jobId') || '';
+    const ext = urlObj.searchParams.get('ext') || 'm4a';
+    if (secret !== REGISTER_SECRET) {
+      res.writeHead(403, { 'Content-Type': 'application/json' });
+      res.end(JSON.stringify({ error: 'Forbidden' }));
+      return;
+    }
+
+    lastAndroidPollMs = Date.now();
+    const chunks = [];
+    let totalLen = 0;
+    req.on('data', (chunk) => {
+      totalLen += chunk.length;
+      if (totalLen > 35 * 1024 * 1024) {
+        req.destroy();
+        return;
+      }
+      chunks.push(chunk);
+    });
+    req.on('end', () => {
+      const buf = Buffer.concat(chunks);
+      const job = androidActiveJobs.get(jobId);
+      if (job) {
+        clearTimeout(job.timer);
+        androidActiveJobs.delete(jobId);
+        if (buf.length > 10000) {
+          job.resolve({ buf, ext });
+        } else {
+          job.reject(new Error('Empty audio upload from Android'));
+        }
+      }
+      res.writeHead(200, { 'Content-Type': 'application/json' });
+      res.end(JSON.stringify({ ok: true }));
+    });
+    return;
+  }
+
+  if (urlObj.pathname === '/android-error' && req.method === 'POST') {
+    const secret = urlObj.searchParams.get('secret');
+    const jobId = urlObj.searchParams.get('jobId') || '';
+    if (secret !== REGISTER_SECRET) {
+      res.writeHead(403, { 'Content-Type': 'application/json' });
+      res.end(JSON.stringify({ error: 'Forbidden' }));
+      return;
+    }
+
+    lastAndroidPollMs = Date.now();
+    let body = '';
+    req.on('data', (chunk) => {
+      body += chunk;
+      if (body.length > 8192) req.destroy();
+    });
+    req.on('end', () => {
+      let msg = 'Android download failed';
+      try {
+        const parsed = JSON.parse(body || '{}');
+        if (parsed.error) msg = String(parsed.error);
+      } catch {}
+      const job = androidActiveJobs.get(jobId);
+      if (job) {
+        clearTimeout(job.timer);
+        androidActiveJobs.delete(jobId);
+        job.reject(new Error(msg));
+      }
+      res.writeHead(200, { 'Content-Type': 'application/json' });
+      res.end(JSON.stringify({ ok: true }));
+    });
     return;
   }
 
