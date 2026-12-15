@@ -1,7 +1,13 @@
 import http from 'node:http';
 import { execFile } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { createReadStream, existsSync, mkdirSync, unlinkSync } from 'node:fs';
+import {
+  createReadStream,
+  existsSync,
+  mkdirSync,
+  readdirSync,
+  unlinkSync,
+} from 'node:fs';
 import path from 'node:path';
 import { promisify } from 'node:util';
 
@@ -10,6 +16,18 @@ const execFileAsync = promisify(execFile);
 const PORT = Number(process.env.PORT || 3891);
 const TMP_DIR = '/data/data/com.termux/files/usr/tmp/mct_tmp';
 mkdirSync(TMP_DIR, { recursive: true });
+
+function cleanupHashFiles(hash) {
+  try {
+    for (const name of readdirSync(TMP_DIR)) {
+      if (name.startsWith(hash)) {
+        try {
+          unlinkSync(path.join(TMP_DIR, name));
+        } catch {}
+      }
+    }
+  } catch {}
+}
 
 async function pickBestVideoUrl(query, targetDurSec) {
   if (!targetDurSec || targetDurSec <= 0) {
@@ -21,11 +39,14 @@ async function pickBestVideoUrl(query, targetDurSec) {
       [
         '--flat-playlist',
         '--no-warnings',
+        '--force-ipv4',
+        '--socket-timeout',
+        '8',
         '--print',
         '%(id)s\t%(duration)s',
-        `ytsearch5:${query}`,
+        `ytsearch3:${query}`,
       ],
-      { timeout: 15000, maxBuffer: 1024 * 1024 }
+      { timeout: 12000, maxBuffer: 1024 * 1024 }
     );
     const candidates = stdout
       .trim()
@@ -71,19 +92,25 @@ const server = http.createServer(async (req, res) => {
     const outTemplate = path.join(TMP_DIR, `${hash}.%(ext)s`);
 
     try {
+      cleanupHashFiles(hash);
       const target = await pickBestVideoUrl(q, dur);
       await execFileAsync(
         'yt-dlp',
         [
           '--no-playlist',
           '--no-warnings',
+          '--force-ipv4',
+          '--socket-timeout',
+          '10',
+          '--retries',
+          '2',
           '-f',
           'bestaudio[ext=m4a]/bestaudio/best',
           '-o',
           outTemplate,
           target,
         ],
-        { timeout: 45000, maxBuffer: 2 * 1024 * 1024 }
+        { timeout: 38000, maxBuffer: 2 * 1024 * 1024 }
       );
 
       let found = null;
@@ -98,6 +125,7 @@ const server = http.createServer(async (req, res) => {
       }
 
       if (!found) {
+        cleanupHashFiles(hash);
         res.writeHead(500);
         res.end('Download failed');
         return;
@@ -110,14 +138,17 @@ const server = http.createServer(async (req, res) => {
 
       const stream = createReadStream(found);
       stream.pipe(res);
-      stream.on('close', () => {
-        try {
-          unlinkSync(found);
-        } catch {}
-      });
+      const clean = () => cleanupHashFiles(hash);
+      stream.on('close', clean);
+      res.on('close', clean);
     } catch (err) {
-      res.writeHead(500);
-      res.end(err?.message || 'yt-dlp failed');
+      cleanupHashFiles(hash);
+      if (!res.headersSent) {
+        res.writeHead(500);
+        res.end(err?.message || 'yt-dlp failed');
+      } else if (!res.writableEnded) {
+        res.end();
+      }
     }
     return;
   }

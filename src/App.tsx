@@ -89,6 +89,14 @@ const ORACLE_AUDIO_BRIDGE =
 const SILENT_WAV =
   'data:audio/wav;base64,UklGRigAAABXQVZFZm10IBIAAAABAAEARKwAAIhYAQACABAAAABkYXRhAgAAAAEA';
 
+function isAppleTouchDevice(): boolean {
+  if (typeof navigator === 'undefined') return false;
+  return (
+    /iPad|iPhone|iPod/i.test(navigator.userAgent) ||
+    (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1)
+  );
+}
+
 function formatTime(seconds: number): string {
   if (!Number.isFinite(seconds) || seconds < 0) return '0:00';
   const m = Math.floor(seconds / 60);
@@ -201,6 +209,14 @@ export default function App() {
   const [reorderingPlaylists, setReorderingPlaylists] = useState(false);
   const [playlistsMenuOpen, setPlaylistsMenuOpen] = useState(false);
   const [playlistMenuOpen, setPlaylistMenuOpen] = useState(false);
+  const [playlistDialog, setPlaylistDialog] = useState<
+    | { mode: 'create'; value: string }
+    | { mode: 'create-with-track'; value: string; track: Track }
+    | { mode: 'rename'; playlistId: string; value: string }
+    | { mode: 'import-apple'; value: string }
+    | { mode: 'delete'; playlistId: string; name: string }
+    | null
+  >(null);
   const [songMenuTrack, setSongMenuTrack] = useState<Track | null>(null);
   const [songMenuMode, setSongMenuMode] = useState<'actions' | 'playlists' | 'credits'>('actions');
   const [importingApple, setImportingApple] = useState(false);
@@ -258,6 +274,17 @@ export default function App() {
   const crossfadingRef = useRef<boolean>(false);
   const crossfadeTimerRef = useRef<number | null>(null);
   const alreadyPlayingIdRef = useRef<string | null>(null);
+  const expectedStreamUrlRef = useRef<string | null>(null);
+  const autoAdvanceRef = useRef<boolean>(false);
+  const consecutiveErrorsRef = useRef<number>(0);
+  const retriedKeyRef = useRef<string | null>(null);
+  const retryTimerRef = useRef<number | null>(null);
+  const noticeTimerRef = useRef<number | null>(null);
+  const queueStateRef = useRef<{ queue: Track[]; currentIndex: number }>({
+    queue: [],
+    currentIndex: -1,
+  });
+  queueStateRef.current = { queue, currentIndex };
   const playPrevRef = useRef<() => void>(() => {});
   const playNextRef = useRef<() => void>(() => {});
   const currentTrack = currentIndex >= 0 ? queue[currentIndex] : null;
@@ -267,16 +294,43 @@ export default function App() {
   const getStandbyAudio = () =>
     activeDeckRef.current === 'A' ? deckBRef.current : deckARef.current;
 
+  const showNotice = (msg: string, ms = 4000) => {
+    if (noticeTimerRef.current !== null) {
+      clearTimeout(noticeTimerRef.current);
+    }
+    setPlayerNotice(msg);
+    noticeTimerRef.current = window.setTimeout(() => {
+      setPlayerNotice(null);
+      noticeTimerRef.current = null;
+    }, ms);
+  };
+
+  const updatePlaylists = (updater: (prev: Playlist[]) => Playlist[]) => {
+    setPlaylists((prev) => {
+      const next = updater(prev);
+      try {
+        localStorage.setItem('mct_playlists', JSON.stringify(next));
+      } catch {}
+      return next;
+    });
+  };
+
   useEffect(() => {
-    localStorage.setItem('mct_favorites', JSON.stringify(favorites));
+    try {
+      localStorage.setItem('mct_favorites', JSON.stringify(favorites));
+    } catch {}
   }, [favorites]);
 
   useEffect(() => {
-    localStorage.setItem('mct_recent', JSON.stringify(recent));
+    try {
+      localStorage.setItem('mct_recent', JSON.stringify(recent));
+    } catch {}
   }, [recent]);
 
   useEffect(() => {
-    localStorage.setItem('mct_playlists', JSON.stringify(playlists));
+    try {
+      localStorage.setItem('mct_playlists', JSON.stringify(playlists));
+    } catch {}
   }, [playlists]);
 
   useEffect(() => {
@@ -377,25 +431,38 @@ export default function App() {
     if (!currentTrack || !activeAudio) return;
     let cancelled = false;
     const streamUrl = buildStreamUrl(currentTrack);
+    const trackKey = `${currentTrack.id}:${currentIndex}`;
 
-    // Pre-warm next track in queue so 7s crossfade is instant
+    // Pre-warm next track in queue with duration match so next transition is instant
     if (queue.length > 1) {
       const nextTrack = queue[(currentIndex + 1) % queue.length];
       if (nextTrack) {
         const nextQ = `${nextTrack.title} ${nextTrack.artist} audio`;
+        const nextDur = nextTrack.durationMs ? Math.round(nextTrack.durationMs / 1000) : 0;
         fetchWithTimeout(
-          `${ORACLE_AUDIO_BRIDGE}/prepare-sync?q=${encodeURIComponent(nextQ)}`,
-          48000
+          `${ORACLE_AUDIO_BRIDGE}/prepare-sync?q=${encodeURIComponent(nextQ)}${
+            nextDur > 0 ? `&dur=${nextDur}` : ''
+          }`,
+          54000
         ).catch(() => {});
       }
     }
 
     let loadTimeout: number | null = null;
 
-    if (alreadyPlayingIdRef.current === currentTrack.id) {
+    if (
+      alreadyPlayingIdRef.current === trackKey ||
+      alreadyPlayingIdRef.current === currentTrack.id
+    ) {
       alreadyPlayingIdRef.current = null;
-      setIsBuffering(false);
-      setIsPlaying(true);
+      const alreadyReady =
+        expectedStreamUrlRef.current === streamUrl &&
+        activeAudio.readyState >= 3 &&
+        !activeAudio.paused;
+      setIsBuffering(!alreadyReady && activeAudio.paused === false && activeAudio.readyState < 3);
+      if (alreadyReady) {
+        setIsPlaying(true);
+      }
     } else {
       clearCrossfade();
       const standby = getStandbyAudio();
@@ -405,13 +472,16 @@ export default function App() {
       }
       activeAudio.volume = 1;
       setIsBuffering(true);
-      setIsPlaying(false);
+      if (!autoAdvanceRef.current) {
+        setIsPlaying(false);
+      }
       setCurrentTime(0);
       setDuration(0);
 
       if (activeAudio.src !== streamUrl) {
         activeAudio.src = streamUrl;
       }
+      expectedStreamUrlRef.current = streamUrl;
       activeAudio
         .play()
         .then(() => {
@@ -423,11 +493,11 @@ export default function App() {
         .catch(() => {
           if (!cancelled) setIsBuffering(false);
         });
-
-      loadTimeout = window.setTimeout(() => {
-        if (!cancelled) setIsBuffering(false);
-      }, 20000);
     }
+
+    loadTimeout = window.setTimeout(() => {
+      if (!cancelled) setIsBuffering(false);
+    }, 25000);
 
     if ('mediaSession' in navigator) {
       navigator.mediaSession.metadata = new MediaMetadata({
@@ -437,9 +507,12 @@ export default function App() {
         artwork: [{ src: currentTrack.artwork, sizes: '512x512', type: 'image/jpeg' }],
       });
       navigator.mediaSession.setActionHandler('play', () => {
-        getActiveAudio()?.play().then(() => setIsPlaying(true)).catch(() => {});
+        const audio = getActiveAudio();
+        if (!audio) return;
+        audio.play().then(() => setIsPlaying(true)).catch(() => {});
       });
       navigator.mediaSession.setActionHandler('pause', () => {
+        autoAdvanceRef.current = false;
         getActiveAudio()?.pause();
         setIsPlaying(false);
       });
@@ -456,32 +529,97 @@ export default function App() {
       cancelled = true;
       if (loadTimeout !== null) clearTimeout(loadTimeout);
     };
-  }, [currentTrack?.id, playNonce]);
+  }, [currentTrack?.id, currentIndex, playNonce]);
 
   useEffect(() => {
     if ('mediaSession' in navigator) {
-      navigator.mediaSession.playbackState = isPlaying ? 'playing' : 'paused';
+      navigator.mediaSession.playbackState =
+        isPlaying || (isBuffering && autoAdvanceRef.current)
+          ? 'playing'
+          : 'paused';
     }
-  }, [isPlaying]);
+  }, [isPlaying, isBuffering]);
+
+  const canRunCrossfade = () => {
+    if (typeof document !== 'undefined' && document.hidden) return false;
+    if (isAppleTouchDevice()) return false;
+    return queueStateRef.current.queue.length > 1;
+  };
+
+  const advanceQueue = (delta: 1 | -1, isAuto = false) => {
+    const { queue: q, currentIndex: idx } = queueStateRef.current;
+    if (q.length === 0) return;
+
+    if (retryTimerRef.current !== null) {
+      clearTimeout(retryTimerRef.current);
+      retryTimerRef.current = null;
+    }
+    clearCrossfade();
+
+    const baseIdx = idx >= 0 ? idx : 0;
+    const nextIdx = (baseIdx + delta + q.length) % q.length;
+    const nextTrack = q[nextIdx];
+    if (!nextTrack) return;
+
+    const active = getActiveAudio();
+    const standby = getStandbyAudio();
+    if (standby && !standby.paused) {
+      standby.pause();
+      standby.volume = 0;
+    }
+
+    const streamUrl = buildStreamUrl(nextTrack);
+    autoAdvanceRef.current = isAuto;
+    expectedStreamUrlRef.current = streamUrl;
+    alreadyPlayingIdRef.current = `${nextTrack.id}:${nextIdx}`;
+
+    setCurrentTime(0);
+    setDuration(0);
+    setIsBuffering(true);
+    if (!isAuto) setIsPlaying(false);
+
+    if (active) {
+      active.src = streamUrl;
+      active.volume = 1;
+      active.play().catch(() => {});
+    }
+
+    setCurrentIndex(nextIdx);
+    setPlayNonce((n) => n + 1);
+    setRecent((prev) =>
+      [nextTrack, ...prev.filter((t) => t.id !== nextTrack.id)].slice(0, 15)
+    );
+  };
 
   const startCrossfadeToNext = () => {
-    if (crossfadingRef.current || queue.length <= 1) return;
+    if (crossfadingRef.current || !canRunCrossfade()) return;
+    const { queue: q, currentIndex: idx } = queueStateRef.current;
+    if (q.length <= 1) return;
     const active = getActiveAudio();
     const standby = getStandbyAudio();
     if (!active || !standby) return;
 
-    const nextIdx = (currentIndex + 1) % queue.length;
-    const nextTrack = queue[nextIdx];
+    const nextIdx = (idx + 1) % q.length;
+    const nextTrack = q[nextIdx];
     if (!nextTrack) return;
 
     crossfadingRef.current = true;
-    standby.src = buildStreamUrl(nextTrack);
+    const nextUrl = buildStreamUrl(nextTrack);
+    standby.src = nextUrl;
     standby.volume = 0;
     standby.play().catch(() => {});
 
     const steps = 35; // 7 seconds at 200ms per step
     let step = 0;
     crossfadeTimerRef.current = window.setInterval(() => {
+      if (document.hidden) {
+        clearCrossfade();
+        active.volume = 1;
+        standby.pause();
+        standby.volume = 0;
+        return;
+      }
+
       step += 1;
       const ratio = Math.min(1, step / steps);
       try {
@@ -491,11 +629,18 @@ export default function App() {
 
       if (step >= steps) {
         clearCrossfade();
+        if (standby.paused || standby.readyState < 2) {
+          active.volume = 1;
+          standby.pause();
+          standby.volume = 0;
+          return;
+        }
         active.pause();
         active.volume = 1;
         standby.volume = 1;
         activeDeckRef.current = activeDeckRef.current === 'A' ? 'B' : 'A';
-        alreadyPlayingIdRef.current = nextTrack.id;
+        expectedStreamUrlRef.current = nextUrl;
+        alreadyPlayingIdRef.current = `${nextTrack.id}:${nextIdx}`;
         setCurrentIndex(nextIdx);
         setRecent((prev) =>
           [nextTrack, ...prev.filter((t) => t.id !== nextTrack.id)].slice(0, 15)
@@ -505,22 +650,36 @@ export default function App() {
   };
 
   const playTrack = (track: Track, list: Track[]) => {
+    if (retryTimerRef.current !== null) {
+      clearTimeout(retryTimerRef.current);
+      retryTimerRef.current = null;
+    }
     clearCrossfade();
-    alreadyPlayingIdRef.current = null;
+    consecutiveErrorsRef.current = 0;
+    retriedKeyRef.current = null;
+    autoAdvanceRef.current = false;
+
+    const idx = list.findIndex((t) => t.id === track.id);
+    const resolvedIdx = idx >= 0 ? idx : 0;
+    const streamUrl = buildStreamUrl(track);
     const active = getActiveAudio();
     const standby = getStandbyAudio();
-    if (standby) {
+    if (standby && !isAppleTouchDevice() && !document.hidden) {
       standby.src = SILENT_WAV;
       standby.play().catch(() => {});
     }
     if (active) {
-      active.src = buildStreamUrl(track);
+      active.src = streamUrl;
       active.volume = 1;
       active.play().catch(() => {});
     }
-    const idx = list.findIndex((t) => t.id === track.id);
+    expectedStreamUrlRef.current = streamUrl;
+    alreadyPlayingIdRef.current = `${track.id}:${resolvedIdx}`;
+    setCurrentTime(0);
+    setDuration(0);
+    setIsBuffering(true);
     setQueue(list);
-    setCurrentIndex(idx >= 0 ? idx : 0);
+    setCurrentIndex(resolvedIdx);
     setPlayNonce((n) => n + 1);
     setRecent((prev) =>
       [track, ...prev.filter((t) => t.id !== track.id)].slice(0, 15)
@@ -531,6 +690,7 @@ export default function App() {
     const audio = getActiveAudio();
     if (!audio || !currentTrack) return;
     if (isPlaying) {
+      autoAdvanceRef.current = false;
       audio.pause();
       setIsPlaying(false);
     } else {
@@ -540,8 +700,10 @@ export default function App() {
         audio.src.startsWith('data:') ||
         audio.networkState === 3
       ) {
+        const url = buildStreamUrl(currentTrack);
+        expectedStreamUrlRef.current = url;
         setIsBuffering(true);
-        audio.src = buildStreamUrl(currentTrack);
+        audio.src = url;
         audio.load();
       }
       audio
@@ -554,15 +716,9 @@ export default function App() {
     }
   };
 
-  const playNext = () => {
-    if (queue.length === 0) return;
-    setCurrentIndex((prev) => (prev + 1) % queue.length);
-  };
+  const playNext = () => advanceQueue(1, false);
 
-  const playPrev = () => {
-    if (queue.length === 0) return;
-    setCurrentIndex((prev) => (prev - 1 + queue.length) % queue.length);
-  };
+  const playPrev = () => advanceQueue(-1, false);
 
   playPrevRef.current = playPrev;
   playNextRef.current = playNext;
@@ -603,16 +759,7 @@ export default function App() {
   };
 
   const createPlaylist = () => {
-    const name = window.prompt('Nombre de la nueva playlist (o pega un enlace de Apple Music):');
-    if (!name || !name.trim()) return;
-    if (name.trim().includes('music.apple.com')) {
-      importApplePlaylistUrl(name.trim());
-      return;
-    }
-    setPlaylists((prev) => [
-      { id: Date.now().toString(), name: name.trim(), tracks: [] },
-      ...prev,
-    ]);
+    setPlaylistDialog({ mode: 'create', value: '' });
   };
 
   const importApplePlaylistUrl = async (rawInput: string) => {
@@ -625,30 +772,23 @@ export default function App() {
       );
       const data = await res.json();
       if (!res.ok) throw new Error(data.error || 'No se pudo importar');
-      setPlaylists((prev) => [
-        {
-          id: Date.now().toString(),
-          name: data.name || 'Playlist de Apple Music',
-          tracks: data.tracks || [],
-        },
+      const name = data.name || 'Playlist de Apple Music';
+      const tracks = data.tracks || [];
+      updatePlaylists((prev) => [
+        { id: Date.now().toString(), name, tracks },
         ...prev,
       ]);
-      window.alert(
-        `¡Lista "${data.name}" importada con ${data.tracks?.length || 0} canciones!`
-      );
+      setPlaylistFilter('');
+      showNotice(`¡Lista "${name}" importada con ${tracks.length} canciones!`, 4500);
     } catch (err: any) {
-      window.alert(err?.message || 'Error al importar la playlist');
+      showNotice(err?.message || 'Error al importar la playlist', 4500);
     } finally {
       setImportingApple(false);
     }
   };
 
-  const importApplePlaylist = async () => {
-    const url = window.prompt(
-      'Pega el enlace de compartir de tu playlist de Apple Music:'
-    );
-    if (!url || !url.trim()) return;
-    await importApplePlaylistUrl(url.trim());
+  const importApplePlaylist = () => {
+    setPlaylistDialog({ mode: 'import-apple', value: '' });
   };
 
   const sharePlaylist = async (pl: Playlist) => {
@@ -670,35 +810,93 @@ export default function App() {
         });
       } else if (navigator.clipboard) {
         await navigator.clipboard.writeText(shareUrl);
-        window.alert(`Enlace copiado:\n${shareUrl}`);
+        showNotice('Enlace de playlist copiado');
       } else {
-        window.prompt('Copia este enlace para compartir:', shareUrl);
+        showNotice(`Comparte este enlace: ${shareUrl}`, 6000);
       }
     } catch (err: any) {
       if (err?.name !== 'AbortError') {
-        window.alert(err?.message || 'No se pudo compartir la playlist');
+        showNotice(err?.message || 'No se pudo compartir la playlist');
       }
     }
   };
 
   const renamePlaylist = (playlistId: string, currentName: string) => {
-    const next = window.prompt('Nuevo nombre de la playlist:', currentName);
-    if (!next || !next.trim()) return;
-    setPlaylists((prev) =>
-      prev.map((p) => (p.id === playlistId ? { ...p, name: next.trim() } : p))
-    );
+    setPlaylistDialog({ mode: 'rename', playlistId, value: currentName });
   };
 
   const deletePlaylist = (playlistId: string, name: string) => {
-    if (!window.confirm(`¿Eliminar la playlist "${name}"?`)) return;
-    setPlaylists((prev) => prev.filter((p) => p.id !== playlistId));
-    setSelectedPlaylistId(null);
-    setEditingPlaylist(false);
-    setPlaylistMenuOpen(false);
+    setPlaylistDialog({ mode: 'delete', playlistId, name });
+  };
+
+  const submitPlaylistDialog = (e?: React.FormEvent) => {
+    if (e) e.preventDefault();
+    if (!playlistDialog) return;
+
+    if (playlistDialog.mode === 'delete') {
+      const { playlistId, name } = playlistDialog;
+      updatePlaylists((prev) => prev.filter((p) => p.id !== playlistId));
+      setSelectedPlaylistId(null);
+      setEditingPlaylist(false);
+      setPlaylistMenuOpen(false);
+      setPlaylistDialog(null);
+      showNotice(`Playlist "${name}" eliminada`);
+      return;
+    }
+
+    const trimmed = playlistDialog.value.trim();
+    if (!trimmed) return;
+
+    if (playlistDialog.mode === 'import-apple') {
+      setPlaylistDialog(null);
+      importApplePlaylistUrl(trimmed);
+      return;
+    }
+
+    if (playlistDialog.mode === 'create') {
+      setPlaylistDialog(null);
+      if (trimmed.includes('music.apple.com')) {
+        importApplePlaylistUrl(trimmed);
+        return;
+      }
+      const newPl: Playlist = {
+        id: Date.now().toString(),
+        name: trimmed,
+        tracks: [],
+      };
+      updatePlaylists((prev) => [newPl, ...prev]);
+      setPlaylistFilter('');
+      showNotice(`Playlist "${trimmed}" guardada`);
+      return;
+    }
+
+    if (playlistDialog.mode === 'create-with-track') {
+      const { track } = playlistDialog;
+      const newPl: Playlist = {
+        id: Date.now().toString(),
+        name: trimmed,
+        tracks: [track],
+      };
+      updatePlaylists((prev) => [newPl, ...prev]);
+      setPlaylistFilter('');
+      setPlaylistDialog(null);
+      setSongMenuTrack(null);
+      showNotice(`Playlist "${trimmed}" creada con "${track.title}"`);
+      return;
+    }
+
+    if (playlistDialog.mode === 'rename') {
+      const { playlistId } = playlistDialog;
+      updatePlaylists((prev) =>
+        prev.map((p) => (p.id === playlistId ? { ...p, name: trimmed } : p))
+      );
+      setPlaylistDialog(null);
+      showNotice(`Renombrada a "${trimmed}"`);
+    }
   };
 
   const removeTrackFromPlaylist = (playlistId: string, trackId: string) => {
-    setPlaylists((prev) =>
+    updatePlaylists((prev) =>
       prev.map((p) =>
         p.id === playlistId
           ? { ...p, tracks: p.tracks.filter((t) => t.id !== trackId) }
@@ -708,7 +906,7 @@ export default function App() {
   };
 
   const movePlaylistOrder = (index: number, direction: -1 | 1) => {
-    setPlaylists((prev) => {
+    updatePlaylists((prev) => {
       const target = index + direction;
       if (target < 0 || target >= prev.length) return prev;
       const copy = [...prev];
@@ -740,11 +938,13 @@ export default function App() {
     reader.onload = () => {
       try {
         const parsed = JSON.parse(String(reader.result || '{}'));
-        if (Array.isArray(parsed.playlists)) setPlaylists(parsed.playlists);
+        if (Array.isArray(parsed.playlists)) {
+          updatePlaylists(() => parsed.playlists);
+        }
         if (Array.isArray(parsed.favorites)) setFavorites(parsed.favorites);
-        window.alert('¡Copia de seguridad restaurada correctamente!');
+        showNotice('¡Copia de seguridad restaurada correctamente!');
       } catch {
-        window.alert('El archivo de respaldo no es válido.');
+        showNotice('El archivo de respaldo no es válido.');
       }
     };
     reader.readAsText(file);
@@ -756,7 +956,7 @@ export default function App() {
     index: number,
     direction: -1 | 1
   ) => {
-    setPlaylists((prev) =>
+    updatePlaylists((prev) =>
       prev.map((p) => {
         if (p.id !== playlistId) return p;
         const target = index + direction;
@@ -775,14 +975,27 @@ export default function App() {
   };
 
   const addTrackToPlaylistById = (playlistId: string, track: Track) => {
-    setPlaylists((prev) =>
+    let targetName = '';
+    let alreadyIn = false;
+    updatePlaylists((prev) =>
       prev.map((p) => {
         if (p.id !== playlistId) return p;
-        if (p.tracks.some((t) => t.id === track.id)) return p;
+        targetName = p.name;
+        if (p.tracks.some((t) => t.id === track.id)) {
+          alreadyIn = true;
+          return p;
+        }
         return { ...p, tracks: [...p.tracks, track] };
       })
     );
     setSongMenuTrack(null);
+    if (targetName) {
+      showNotice(
+        alreadyIn
+          ? `"${track.title}" ya estaba en "${targetName}"`
+          : `Agregada a "${targetName}"`
+      );
+    }
   };
 
   const addTrackToPlaylist = (track: Track) => {
@@ -817,7 +1030,7 @@ export default function App() {
             const dur = e.currentTarget.duration;
             setCurrentTime(cur);
             if (
-              queue.length > 1 &&
+              canRunCrossfade() &&
               !crossfadingRef.current &&
               Number.isFinite(dur) &&
               dur > 15 &&
@@ -839,24 +1052,67 @@ export default function App() {
           }}
           onPlaying={() => {
             if (activeDeckRef.current === slot) {
+              consecutiveErrorsRef.current = 0;
+              retriedKeyRef.current = null;
+              autoAdvanceRef.current = false;
               setIsBuffering(false);
               setIsPlaying(true);
             }
           }}
           onEnded={() => {
-            if (activeDeckRef.current === slot && !crossfadingRef.current) {
-              playNext();
+            if (activeDeckRef.current !== slot) return;
+            const standby = getStandbyAudio();
+            if (crossfadingRef.current) {
+              if (standby && !standby.paused && standby.readyState >= 2) {
+                return;
+              }
+              clearCrossfade();
+              if (standby) {
+                standby.pause();
+                standby.volume = 0;
+              }
             }
+            advanceQueue(1, true);
           }}
-          onError={() => {
-            if (activeDeckRef.current === slot) {
-              setIsBuffering(false);
-              setIsPlaying(false);
-              setPlayerNotice(
-                'Canción no guardada aún. Enciende "mct" en tu Android para añadirla.'
-              );
-              setTimeout(() => setPlayerNotice(null), 4500);
+          onError={(e) => {
+            if (activeDeckRef.current !== slot) return;
+            const src = e.currentTarget.currentSrc || e.currentTarget.src || '';
+            if (!src || src.startsWith('data:')) return;
+
+            const { queue: q, currentIndex: idx } = queueStateRef.current;
+            const track = idx >= 0 ? q[idx] : null;
+            const trackKey = track ? `${track.id}:${idx}` : '';
+
+            if (track && retriedKeyRef.current !== trackKey) {
+              retriedKeyRef.current = trackKey;
+              if (retryTimerRef.current !== null) clearTimeout(retryTimerRef.current);
+              retryTimerRef.current = window.setTimeout(() => {
+                retryTimerRef.current = null;
+                const active = getActiveAudio();
+                if (!active) return;
+                const retryUrl = buildStreamUrl(track);
+                expectedStreamUrlRef.current = retryUrl;
+                active.src = retryUrl;
+                active.load();
+                active.play().catch(() => {});
+              }, 1200);
+              return;
             }
+
+            if (q.length > 1 && consecutiveErrorsRef.current < 3) {
+              consecutiveErrorsRef.current += 1;
+              showNotice('Canción no disponible, pasando a la siguiente...', 3000);
+              advanceQueue(1, true);
+              return;
+            }
+
+            autoAdvanceRef.current = false;
+            setIsBuffering(false);
+            setIsPlaying(false);
+            showNotice(
+              'Canción no guardada aún. Enciende "mct" en tu Android para añadirla.',
+              4500
+            );
           }}
         />
       ))}
@@ -1418,19 +1674,51 @@ export default function App() {
                 return (
                   <>
                     <h2 className="page-title" style={{ marginBottom: 14 }}>Playlists</h2>
-                    <div className="search-box" style={{ margin: '0 0 14px' }}>
-                      <Search size={18} color="#98989f" />
-                      <input
-                        type="text"
-                        placeholder="Buscar playlist"
-                        value={playlistFilter}
-                        onChange={(e) => setPlaylistFilter(e.target.value)}
-                      />
-                    </div>
-                    {filteredPlaylists.length === 0 ? (
-                      <p style={{ color: 'var(--text-secondary)' }}>
-                        Crea una playlist con "+" o importa una desde "Apple Music".
-                      </p>
+                    {playlists.length > 0 && (
+                      <div className="search-box" style={{ margin: '0 0 14px' }}>
+                        <Search size={18} color="#98989f" />
+                        <input
+                          type="text"
+                          placeholder="Buscar playlist"
+                          value={playlistFilter}
+                          onChange={(e) => setPlaylistFilter(e.target.value)}
+                        />
+                      </div>
+                    )}
+                    {playlists.length === 0 ? (
+                      <div style={{ paddingTop: 12 }}>
+                        <p style={{ color: 'var(--text-secondary)', marginBottom: 16 }}>
+                          Aún no tienes playlists guardadas. Crea la primera o importa una de Apple Music.
+                        </p>
+                        <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
+                          <button
+                            className="btn-play-pill"
+                            style={{ maxWidth: 'none', width: '100%' }}
+                            onClick={createPlaylist}
+                          >
+                            <Plus size={18} /> Crear nueva playlist
+                          </button>
+                          <button
+                            className="btn-shuffle-pill"
+                            style={{ maxWidth: 'none', width: '100%' }}
+                            onClick={importApplePlaylist}
+                          >
+                            <Music size={17} /> Importar de Apple Music
+                          </button>
+                        </div>
+                      </div>
+                    ) : filteredPlaylists.length === 0 ? (
+                      <div>
+                        <p style={{ color: 'var(--text-secondary)', marginBottom: 12 }}>
+                          No hay playlists con "{playlistFilter}".
+                        </p>
+                        <button
+                          className="pill-btn"
+                          onClick={() => setPlaylistFilter('')}
+                        >
+                          Mostrar todas
+                        </button>
+                      </div>
                     ) : (
                       filteredPlaylists.map((pl, idx) => (
                         <div
@@ -2156,17 +2444,13 @@ export default function App() {
                 <button
                   className="menu-item"
                   style={{ color: '#fa243c', borderBottom: 'none' }}
-                  onClick={() => {
-                    const name = window.prompt('Nombre de la nueva playlist:');
-                    if (!name || !name.trim()) return;
-                    const newPl: Playlist = {
-                      id: Date.now().toString(),
-                      name: name.trim(),
-                      tracks: [songMenuTrack],
-                    };
-                    setPlaylists((prev) => [newPl, ...prev]);
-                    setSongMenuTrack(null);
-                  }}
+                  onClick={() =>
+                    setPlaylistDialog({
+                      mode: 'create-with-track',
+                      value: '',
+                      track: songMenuTrack,
+                    })
+                  }
                 >
                   <Plus size={18} /> Nueva playlist
                 </button>
@@ -2188,6 +2472,86 @@ export default function App() {
               </div>
             )}
           </div>
+        </div>
+      )}
+
+      {playlistDialog && (
+        <div
+          className="modal-overlay"
+          onClick={() => setPlaylistDialog(null)}
+        >
+          <form
+            className="modal-card"
+            onClick={(e) => e.stopPropagation()}
+            onSubmit={submitPlaylistDialog}
+          >
+            <h3 style={{ margin: '0 0 6px', fontSize: 18, fontWeight: 700 }}>
+              {playlistDialog.mode === 'create' || playlistDialog.mode === 'create-with-track'
+                ? 'Nueva playlist'
+                : playlistDialog.mode === 'rename'
+                  ? 'Renombrar playlist'
+                  : playlistDialog.mode === 'import-apple'
+                    ? 'Importar de Apple Music'
+                    : 'Eliminar playlist'}
+            </h3>
+            <p style={{ margin: '0 0 14px', fontSize: 13, color: 'var(--text-secondary)' }}>
+              {playlistDialog.mode === 'create'
+                ? 'Escribe un nombre o pega un enlace de Apple Music.'
+                : playlistDialog.mode === 'create-with-track'
+                  ? `Se añadirá "${playlistDialog.track.title}".`
+                  : playlistDialog.mode === 'rename'
+                    ? 'Ingresa el nuevo nombre para tu playlist.'
+                    : playlistDialog.mode === 'import-apple'
+                      ? 'Pega el enlace compartido de tu playlist pública de Apple Music.'
+                      : `¿Seguro que quieres eliminar "${playlistDialog.name}"?`}
+            </p>
+
+            {playlistDialog.mode !== 'delete' && (
+              <input
+                type="text"
+                autoFocus
+                className="modal-input"
+                placeholder={
+                  playlistDialog.mode === 'import-apple'
+                    ? 'https://music.apple.com/...'
+                    : 'Nombre de la playlist'
+                }
+                value={playlistDialog.value}
+                onChange={(e) =>
+                  setPlaylistDialog((prev) =>
+                    prev && prev.mode !== 'delete'
+                      ? { ...prev, value: e.target.value }
+                      : prev
+                  )
+                }
+              />
+            )}
+
+            <div className="modal-actions">
+              <button
+                type="button"
+                className="modal-btn cancel"
+                onClick={() => setPlaylistDialog(null)}
+              >
+                Cancelar
+              </button>
+              <button
+                type="submit"
+                className="modal-btn confirm"
+                disabled={
+                  playlistDialog.mode !== 'delete' && !playlistDialog.value.trim()
+                }
+              >
+                {playlistDialog.mode === 'delete'
+                  ? 'Eliminar'
+                  : playlistDialog.mode === 'rename'
+                    ? 'Guardar'
+                    : playlistDialog.mode === 'import-apple'
+                      ? 'Importar'
+                      : 'Crear'}
+              </button>
+            </div>
+          </form>
         </div>
       )}
     </div>

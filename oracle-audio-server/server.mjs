@@ -126,7 +126,7 @@ async function resolveAudioFile(query, targetDurSec = 0) {
       try {
         const res = await fetch(
           `${androidExtractorUrl}/fetch?q=${encodeURIComponent(query)}&dur=${Math.round(targetDurSec || 0)}`,
-          { signal: AbortSignal.timeout(45000) }
+          { signal: AbortSignal.timeout(52000) }
         );
         if (res.ok) {
           const extHeader = res.headers.get('x-audio-ext') || 'm4a';
@@ -141,8 +141,11 @@ async function resolveAudioFile(query, targetDurSec = 0) {
             pruneCacheIfNeeded();
             return { filePath: finalM4a, ext: 'm4a' };
           }
+        } else {
+          console.warn(`[android] HTTP ${res.status} for "${query}"`);
         }
-      } catch {
+      } catch (err) {
+        console.warn(`[android] failed for "${query}": ${err?.message || err}`);
         // fallback to local yt-dlp below
       }
     }
@@ -361,6 +364,7 @@ const server = http.createServer(async (req, res) => {
 
   if (urlObj.pathname === '/prepare-sync') {
     const q = urlObj.searchParams.get('q');
+    const dur = Number(urlObj.searchParams.get('dur') || 0);
     if (!q) {
       res.writeHead(400, { 'Content-Type': 'application/json' });
       res.end(JSON.stringify({ error: 'Missing q' }));
@@ -370,7 +374,7 @@ const server = http.createServer(async (req, res) => {
       const key = normalizeKey(q);
       const hash = createHash('sha1').update(key).digest('hex');
       const wasCached = Boolean(findCachedFile(hash));
-      await resolveAudioFile(q);
+      await resolveAudioFile(q, dur);
       res.writeHead(200, { 'Content-Type': 'application/json' });
       res.end(JSON.stringify({ ready: true, cached: wasCached }));
     } catch (err) {
