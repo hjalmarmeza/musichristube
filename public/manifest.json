@@ -1,11 +1,11 @@
 {
-  "name": "MusichrisTube",
-  "short_name": "MusichrisTube",
-  "description": "Tu app de música personal estilo Apple Music",
+  "name": "MusiChris",
+  "short_name": "MusiChris",
+  "description": "Tu universo musical · Alta calidad y Radio Mundial en vivo",
   "start_url": "./",
   "display": "standalone",
-  "background_color": "#000000",
-  "theme_color": "#000000",
+  "background_color": "#101628",
+  "theme_color": "#101628",
   "icons": [
     {
       "src": "./apple-touch-icon.png",

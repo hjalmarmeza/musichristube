@@ -69,17 +69,17 @@ const GENRES = [
 const FALLBACK_TRACKS: Track[] = [
   {
     id: 'fb-1',
-    title: 'MusichrisTube Mix',
+    title: 'MusiChris Mix',
     artist: 'Éxitos del Momento',
     album: 'Selección Diaria',
-    artwork: '/icon.svg',
+    artwork: './icon.svg',
   },
   {
     id: 'fb-2',
     title: 'Top Latino',
     artist: 'Tendencias 2025',
     album: 'Selección Diaria',
-    artwork: '/icon.svg',
+    artwork: './icon.svg',
   },
 ];
 
@@ -179,7 +179,7 @@ function BrandBadge() {
     >
       <img
         src="./icon.svg"
-        alt="MusichrisTube"
+        alt="MusiChris"
         style={{ width: 24, height: 24, borderRadius: 6 }}
       />
       <span
@@ -192,13 +192,150 @@ function BrandBadge() {
           WebkitTextFillColor: 'transparent',
         }}
       >
-        MusichrisTube
+        MusiChris
       </span>
     </div>
   );
 }
 
+// Toggle to true when future user/password accounts are enabled
+const AUTH_REQUIRED = false;
+
+function EntryScreen({
+  leaving,
+  onAuthComplete,
+}: {
+  leaving: boolean;
+  onAuthComplete?: () => void;
+}) {
+  const [tapped, setTapped] = useState(false);
+  const [username, setUsername] = useState('');
+  const [password, setPassword] = useState('');
+
+  const handleLogoTap = () => {
+    setTapped(true);
+    window.setTimeout(() => setTapped(false), 500);
+  };
+
+  return (
+    <div
+      className={`entry-screen ${leaving ? 'is-leaving' : ''}`}
+      role="dialog"
+      aria-label="Bienvenida a MusiChris"
+    >
+      <button
+        type="button"
+        className={`entry-logo-btn ${tapped ? 'is-tapped' : ''}`}
+        onClick={handleLogoTap}
+        aria-label="MusiChris"
+      >
+        <svg
+          xmlns="http://www.w3.org/2000/svg"
+          viewBox="0 0 512 512"
+          style={{ width: '100%', height: '100%', overflow: 'visible' }}
+        >
+          <defs>
+            <linearGradient id="entryCrimson" x1="0" y1="0" x2="1" y2="1">
+              <stop offset="0%" stopColor="#ff3b6b" />
+              <stop offset="50%" stopColor="#fa243c" />
+              <stop offset="100%" stopColor="#ff7a59" />
+            </linearGradient>
+            <linearGradient id="entryPearl" x1="0" y1="0" x2="0.8" y2="1">
+              <stop offset="0%" stopColor="#ffffff" />
+              <stop offset="68%" stopColor="#f6e9ed" />
+              <stop offset="100%" stopColor="#ffd0da" />
+            </linearGradient>
+            <linearGradient id="entryFacet" x1="0" y1="0" x2="1" y2="1">
+              <stop offset="0%" stopColor="rgba(255,45,85,0.10)" />
+              <stop offset="100%" stopColor="rgba(255,45,85,0.28)" />
+            </linearGradient>
+          </defs>
+
+          <circle
+            className="prism-glow-ring"
+            cx="256"
+            cy="248"
+            r="204"
+            fill="none"
+            stroke="url(#entryCrimson)"
+            strokeWidth="3.5"
+          />
+          <circle
+            cx="256"
+            cy="248"
+            r="158"
+            fill="none"
+            stroke="rgba(255,255,255,0.12)"
+            strokeWidth="2"
+          />
+
+          <rect className="eq-bar eq-bar-1" x="108" y="214" width="15" height="68" rx="7.5" fill="url(#entryCrimson)" />
+          <rect className="eq-bar eq-bar-2" x="142" y="166" width="15" height="164" rx="7.5" fill="url(#entryCrimson)" />
+          <rect className="eq-bar eq-bar-3" x="355" y="166" width="15" height="164" rx="7.5" fill="url(#entryCrimson)" />
+          <rect className="eq-bar eq-bar-4" x="389" y="214" width="15" height="68" rx="7.5" fill="url(#entryCrimson)" />
+
+          <path
+            d="M214 158 C214 141 233 131 248 140 L348 200 C366 211 366 239 348 250 L248 310 C233 319 214 309 214 292 Z"
+            fill="url(#entryPearl)"
+          />
+          <path d="M235 175 L326 225 L235 275 Z" fill="url(#entryFacet)" />
+          <circle cx="218" cy="304" r="26" fill="url(#entryCrimson)" />
+          <circle cx="211" cy="297" r="7.5" fill="rgba(255,255,255,0.48)" />
+        </svg>
+      </button>
+
+      <h1 className="entry-title">MusiChris</h1>
+      <p className="entry-subtitle">Tu universo musical</p>
+
+      {AUTH_REQUIRED ? (
+        <form
+          className="entry-auth-slot"
+          onSubmit={(e) => {
+            e.preventDefault();
+            onAuthComplete?.();
+          }}
+        >
+          <input
+            type="text"
+            className="modal-input"
+            style={{ marginBottom: 10 }}
+            placeholder="Usuario"
+            value={username}
+            onChange={(e) => setUsername(e.target.value)}
+            autoComplete="username"
+          />
+          <input
+            type="password"
+            className="modal-input"
+            placeholder="Contraseña"
+            value={password}
+            onChange={(e) => setPassword(e.target.value)}
+            autoComplete="current-password"
+          />
+          <button
+            type="submit"
+            className="modal-btn confirm"
+            style={{ width: '100%', marginTop: 12 }}
+          >
+            Entrar
+          </button>
+        </form>
+      ) : (
+        <div className="quiet-orb-wrap" aria-label="Cargando">
+          <div className="quiet-orb-halo" />
+          <div className="quiet-orb-ring" />
+          <div className="quiet-orb-core">
+            <div className="quiet-orb-arc" />
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}
+
 export default function App() {
+  const [entryVisible, setEntryVisible] = useState(true);
+  const [entryLeaving, setEntryLeaving] = useState(false);
   const [tab, setTab] = useState<TabId>('home');
   const [libSection, setLibSection] = useState<LibrarySection>('menu');
   const [selectedArtist, setSelectedArtist] = useState<string | null>(null);
@@ -345,6 +482,20 @@ export default function App() {
       }),
     }).catch(() => {});
   }, [selectedPlaylistId]);
+
+  useEffect(() => {
+    if (AUTH_REQUIRED) return;
+    const leaveTimer = window.setTimeout(() => {
+      setEntryLeaving(true);
+    }, 1750);
+    const hideTimer = window.setTimeout(() => {
+      setEntryVisible(false);
+    }, 2180);
+    return () => {
+      clearTimeout(leaveTimer);
+      clearTimeout(hideTimer);
+    };
+  }, []);
 
   useEffect(() => {
     const shareId = new URLSearchParams(window.location.search).get('playlist');
@@ -792,8 +943,8 @@ export default function App() {
 
       if (navigator.share) {
         await navigator.share({
-          title: `${pl.name} · MusichrisTube`,
-          text: `Escucha mi playlist "${pl.name}" en MusichrisTube`,
+          title: `${pl.name} · MusiChris`,
+          text: `Escucha mi playlist "${pl.name}" en MusiChris`,
           url: shareUrl,
         });
       } else if (navigator.clipboard) {
@@ -1010,6 +1161,15 @@ export default function App() {
 
   return (
     <div className="app-shell">
+      {entryVisible && (
+        <EntryScreen
+          leaving={entryLeaving}
+          onAuthComplete={() => {
+            setEntryLeaving(true);
+            window.setTimeout(() => setEntryVisible(false), 420);
+          }}
+        />
+      )}
       {(['A', 'B'] as const).map((slot) => (
         <audio
           key={slot}
@@ -1142,7 +1302,7 @@ export default function App() {
                 >
                   <div className="card-editorial-art-wrap">
                     <img src={track.artwork} alt={track.title} />
-                    <span className="card-editorial-badge">MusichrisTube</span>
+                    <span className="card-editorial-badge">MusiChris</span>
                   </div>
                   <div className="card-editorial-meta">
                     <p className="card-editorial-kicker">
@@ -1249,7 +1409,7 @@ export default function App() {
             }}
           >
             <button className="back-btn" onClick={() => setTab('home')}>
-              <ChevronLeft size={20} /> Volver a MusichrisTube
+              <ChevronLeft size={20} /> Volver a MusiChris
             </button>
             <span style={{ fontSize: 13, fontWeight: 600, color: '#98989f' }}>
               GeoRadio
@@ -2371,7 +2531,7 @@ export default function App() {
                         navigator
                           .share({
                             title: songMenuTrack.title,
-                            text: `Escucha "${songMenuTrack.title}" de ${songMenuTrack.artist} en MusichrisTube`,
+                            text: `Escucha "${songMenuTrack.title}" de ${songMenuTrack.artist} en MusiChris`,
                             url: 'https://hjalmarmeza.github.io/musichristube/',
                           })
                           .catch(() => {});
