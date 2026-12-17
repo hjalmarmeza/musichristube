@@ -7,7 +7,7 @@ const execFileAsync = promisify(execFile);
 const CONFIG_PATH = '/home/ubuntu/musichristube-audio/telegram.json';
 const PUBLIC_HEALTH = 'https://audio.butaca7.duckdns.org:8085/health';
 const LOCAL_HEALTH = 'http://127.0.0.1:3890/health';
-const CHECK_INTERVAL_MS = 60 * 1000;
+const CHECK_INTERVAL_MS = 5 * 60 * 1000; // Every 5 minutes
 
 function loadTelegramConfig() {
   if (!existsSync(CONFIG_PATH)) {
@@ -90,10 +90,10 @@ async function tick() {
       androidDownStreak = 0;
     } else {
       androidDownStreak += 1;
-      if (androidDownStreak >= 3 && !androidAlertedDown) {
+      if (androidDownStreak >= 1 && !androidAlertedDown) {
         androidAlertedDown = true;
         await sendTelegram(
-          `⚠️ *MusiChris: Puente Android desconectado*\nLleva ${androidDownStreak} min sin responder. Tus playlists guardadas siguen funcionando, pero las canciones nuevas no bajarán hasta ejecutar \`mct\` en tu Android.`
+          `⚠️ *MusiChris: Puente Android desconectado*\nLleva ~5 min sin responder. Tus playlists guardadas siguen funcionando, pero las canciones nuevas no bajarán hasta ejecutar \`mct\` en tu Android.`
         );
       }
     }
@@ -115,10 +115,10 @@ async function tick() {
     } catch {}
   }
 
-  if (serverDownStreak >= 2 && !serverAlertedDown) {
+  if (serverDownStreak >= 1 && !serverAlertedDown) {
     serverAlertedDown = true;
     await sendTelegram(
-      `🚨 *MusiChris: Servidor caído*\nNo responde \`${PUBLIC_HEALTH}\` desde hace ${serverDownStreak} min.\nMotivo: \`${publicErr}\`\nLocal HTTP: ${localOk ? 'OK (falla HTTPS/puerto 8085)' : 'caído (se intentó reinicio automático)'}.`
+      `🚨 *MusiChris: Servidor caído*\nNo responde \`${PUBLIC_HEALTH}\`.\nMotivo: \`${publicErr}\`\nLocal HTTP: ${localOk ? 'OK (falla HTTPS/puerto 8085)' : 'caído (se intentó reinicio automático)'}.`
     );
   }
 }
