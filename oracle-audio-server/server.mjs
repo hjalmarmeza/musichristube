@@ -1,4 +1,5 @@
 import http from 'node:http';
+import https from 'node:https';
 import { execFile } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import {
@@ -20,6 +21,9 @@ import { promisify } from 'node:util';
 const execFileAsync = promisify(execFile);
 
 const PORT = Number(process.env.PORT || 3890);
+const HTTPS_PORT = Number(process.env.HTTPS_PORT || 8085);
+const TLS_CERT_PATH = '/home/ubuntu/musichristube-audio/certs/fullchain.pem';
+const TLS_KEY_PATH = '/home/ubuntu/musichristube-audio/certs/privkey.pem';
 const YTDLP = '/home/ubuntu/musichristube-audio/yt-dlp';
 const COOKIES_PATH = '/home/ubuntu/musichristube-audio/cookies.txt';
 const ANDROID_URL_FILE = '/home/ubuntu/musichristube-audio/android_url.txt';
@@ -398,7 +402,7 @@ const MIME_MAP = {
   opus: 'audio/ogg',
 };
 
-const server = http.createServer(async (req, res) => {
+const requestHandler = async (req, res) => {
   setCors(res);
 
   if (req.method === 'OPTIONS') {
@@ -929,8 +933,22 @@ const server = http.createServer(async (req, res) => {
 
   res.writeHead(404, { 'Content-Type': 'application/json' });
   res.end(JSON.stringify({ error: 'Not found' }));
+};
+
+const httpServer = http.createServer(requestHandler);
+httpServer.listen(PORT, '127.0.0.1', () => {
+  console.log(`MusiChris audio bridge HTTP listening on 127.0.0.1:${PORT}`);
 });
 
-server.listen(PORT, '127.0.0.1', () => {
-  console.log(`MusichrisTube audio bridge listening on 127.0.0.1:${PORT}`);
-});
+if (existsSync(TLS_CERT_PATH) && existsSync(TLS_KEY_PATH)) {
+  const httpsServer = https.createServer(
+    {
+      cert: readFileSync(TLS_CERT_PATH),
+      key: readFileSync(TLS_KEY_PATH),
+    },
+    requestHandler
+  );
+  httpsServer.listen(HTTPS_PORT, '0.0.0.0', () => {
+    console.log(`MusiChris audio bridge HTTPS listening on 0.0.0.0:${HTTPS_PORT}`);
+  });
+}

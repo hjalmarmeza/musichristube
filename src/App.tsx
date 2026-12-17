@@ -83,8 +83,7 @@ const FALLBACK_TRACKS: Track[] = [
   },
 ];
 
-const ORACLE_AUDIO_BRIDGE =
-  'https://ricky-numerical-provisions-alpha.trycloudflare.com';
+const ORACLE_AUDIO_BRIDGE = 'https://audio.butaca7.duckdns.org:8085';
 
 const SILENT_WAV =
   'data:audio/wav;base64,UklGRigAAABXQVZFZm10IBIAAAABAAEARKwAAIhYAQACABAAAABkYXRhAgAAAAEA';

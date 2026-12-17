@@ -16,7 +16,7 @@ const execFileAsync = promisify(execFile);
 
 const PORT = Number(process.env.PORT || 3891);
 const ORACLE_URL =
-  process.env.ORACLE_URL || 'https://ricky-numerical-provisions-alpha.trycloudflare.com';
+  process.env.ORACLE_URL || 'https://audio.butaca7.duckdns.org:8085';
 const SECRET = 'mct-bridge-2026';
 const TMP_DIR = '/data/data/com.termux/files/usr/tmp/mct_tmp';
 mkdirSync(TMP_DIR, { recursive: true });
