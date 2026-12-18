@@ -1573,11 +1573,9 @@ export default function App() {
                 r.title.toLowerCase().includes(radioFilter.trim().toLowerCase()) ||
                 r.artist.toLowerCase().includes(radioFilter.trim().toLowerCase())
             );
-            const playRandomRadio = () => {
-              const pick =
-                CHRISTIAN_RADIOS[Math.floor(Math.random() * CHRISTIAN_RADIOS.length)];
-              playTrack(pick, CHRISTIAN_RADIOS, false);
-            };
+            const activeRadio = CHRISTIAN_RADIOS.find(
+              (r) => r.id === currentTrack?.id
+            );
             return (
               <div className="section">
                 <div
@@ -1608,7 +1606,19 @@ export default function App() {
                         'linear-gradient(135deg, #6b1d4a 0%, #b82147 55%, #371b58 100%)',
                     }}
                   >
-                    <Radio size={68} color="#ffffff" />
+                    {activeRadio ? (
+                      <img
+                        src={activeRadio.artwork}
+                        alt={activeRadio.title}
+                        style={{
+                          width: '100%',
+                          height: '100%',
+                          objectFit: 'cover',
+                        }}
+                      />
+                    ) : (
+                      <Radio size={68} color="#ffffff" />
+                    )}
                   </div>
                   <h2
                     className="section-title"
@@ -1617,24 +1627,20 @@ export default function App() {
                     Emisoras Cristianas
                   </h2>
                   <div style={{ color: 'var(--text-secondary)', fontSize: 13 }}>
-                    {CHRISTIAN_RADIOS.length} emisoras en vivo · Perú y el mundo
+                    {CHRISTIAN_RADIOS.length} emisoras en vivo del mundo
                   </div>
-                  <div className="playlist-actions">
-                    <button
-                      className="btn-play-pill"
-                      onClick={() =>
-                        playTrack(CHRISTIAN_RADIOS[0], CHRISTIAN_RADIOS, false)
-                      }
+                  {activeRadio && (
+                    <div
+                      style={{
+                        color: '#ff6b81',
+                        fontSize: 13,
+                        fontWeight: 600,
+                        marginTop: 6,
+                      }}
                     >
-                      <Play size={18} fill="currentColor" /> Reproducir
-                    </button>
-                    <button
-                      className="btn-shuffle-pill"
-                      onClick={playRandomRadio}
-                    >
-                      <Shuffle size={17} /> Aleatorio
-                    </button>
-                  </div>
+                      Sonando: {activeRadio.title}
+                    </div>
+                  )}
                 </div>
 
                 <div className="search-box" style={{ margin: '0 0 12px' }}>
