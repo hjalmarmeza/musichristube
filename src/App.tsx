@@ -58,12 +58,165 @@ const EDITORIAL_COLORS = [
 ];
 
 const GENRES = [
+  { name: 'Emisoras Cristianas', query: '__christian_radios__', color: 'linear-gradient(135deg, #6b1d4a, #b82147)', isRadioList: true },
   { name: 'Pop Latino', query: 'pop latino hits', color: 'linear-gradient(135deg, #fa243c, #ff758c)' },
-  { name: 'Acústico', query: 'acoustic chill', color: 'linear-gradient(135deg, #007aff, #5ac8fa)' },
+  { name: 'Salsa', query: 'salsa clasica hits', color: 'linear-gradient(135deg, #e85d04, #f48c06)' },
   { name: 'Adoración', query: 'worship spanish', color: 'linear-gradient(135deg, #5856d6, #af52de)' },
-  { name: 'Clásicos', query: '80s 90s hits', color: 'linear-gradient(135deg, #ff9500, #ffcc00)' },
-  { name: 'Románticas', query: 'baladas romanticas', color: 'linear-gradient(135deg, #ff2d55, #ff6482)' },
-  { name: 'Instrumental', query: 'piano instrumental', color: 'linear-gradient(135deg, #34c759, #30d158)' },
+  { name: 'Reggaetón', query: 'reggaeton hits', color: 'linear-gradient(135deg, #d90429, #ef233c)' },
+  { name: 'Rock', query: 'rock en espanol', color: 'linear-gradient(135deg, #2b2d42, #6c757d)' },
+  { name: 'Baladas', query: 'baladas romanticas', color: 'linear-gradient(135deg, #ff2d55, #ff6482)' },
+  { name: 'Cumbia', query: 'cumbia hits', color: 'linear-gradient(135deg, #0096c7, #48cae4)' },
+  { name: 'Clásicos 80/90', query: '80s 90s hits', color: 'linear-gradient(135deg, #ff9500, #ffb703)' },
+  { name: 'Acústico', query: 'acoustic chill', color: 'linear-gradient(135deg, #007aff, #5ac8fa)' },
+  { name: 'Jazz & Soul', query: 'jazz soul chill', color: 'linear-gradient(135deg, #7209b7, #b5179e)' },
+  { name: 'Instrumental', query: 'piano instrumental', color: 'linear-gradient(135deg, #34c759, #2b9348)' },
+];
+
+const CHRISTIAN_RADIOS: Track[] = [
+  {
+    id: 'rad-musichris',
+    title: 'MusiChris Studio Radio',
+    artist: 'Música cristiana',
+    album: 'Emisora en vivo',
+    artwork: 'https://hjalmarmeza.github.io/Musichristudio_radio/assets/cover.png',
+    streamUrl: 'https://161-153-197-23.sslip.io/listen/musichris_studio_radio/radio.mp3',
+  },
+  {
+    id: 'rad-bethel-pe',
+    title: 'Bethel Radio',
+    artist: 'Perú · Alabanza y palabra',
+    album: 'Emisora en vivo',
+    artwork: 'https://radioscristianasdelmundo.com/sites/default/files/2025-07/Bethel%20Radio-Peru-v2.png',
+    streamUrl: 'https://alfa.betheltv.tv/radiobethel/1/icecast.audio',
+  },
+  {
+    id: 'rad-bbn-pe',
+    title: 'BBN Perú',
+    artist: 'Perú · Música y reflexión',
+    album: 'Emisora en vivo',
+    artwork: 'https://radioscristianasdelmundo.com/sites/default/files/2022-07/bbn-peru.png',
+    streamUrl: 'https://audio-edge-es6pf.mia.g.radiomast.io/475ebed1-595e-4717-b888-64fe8fc6b09f',
+  },
+  {
+    id: 'rad-rcp-pe',
+    title: 'Radio Cristiana Perú',
+    artist: 'Perú · Cantos que inspiran gratitud',
+    album: 'Emisora en vivo',
+    artwork: 'https://radioscristianasdelmundo.com/sites/default/files/2026-12/Radio%20Cristiana%20Peruana-peru.png',
+    streamUrl: 'https://stream.zeno.fm/z434e35xcfhvv',
+  },
+  {
+    id: 'rad-esp-pe',
+    title: 'Radio Esperanza Perú',
+    artist: 'Perú · Emisora cristiana en vivo',
+    album: 'Emisora en vivo',
+    artwork: 'https://radioscristianasdelmundo.com/sites/default/files/2023-08/esperanza_0.png',
+    streamUrl: 'https://conectperu.com/8588/stream',
+  },
+  {
+    id: 'rad-nvc-pe',
+    title: 'Radio Nueva Vida Cusco',
+    artist: 'Perú · La señal que llega a tu vida',
+    album: 'Emisora en vivo',
+    artwork: 'https://radioscristianasdelmundo.com/sites/default/files/2026-10/Radio%20Nueva%20Vida%2094.3%20FM%20Cusco-Peru.png',
+    streamUrl: 'https://stream.zeno.fm/dkh4vm300f9uv',
+  },
+  {
+    id: 'rad-vc-pe',
+    title: 'Radio Voz Cristiana Puno',
+    artist: 'Perú · Bendiciendo tu vida',
+    album: 'Emisora en vivo',
+    artwork: 'https://radioscristianasdelmundo.com/sites/default/files/2026-07/radio-voz-cristiana-coata-peru.png',
+    streamUrl: 'https://stream.zeno.fm/kemysmdpdj9vv',
+  },
+  {
+    id: 'rad-alabanza',
+    title: 'Alabanza Radio',
+    artist: 'Rep. Dominicana · Adoración',
+    album: 'Emisora en vivo',
+    artwork: 'https://radioscristianasdelmundo.com/sites/default/files/2024-03/Alabanza%20Radio-Republica-Dominicana.png',
+    streamUrl: 'https://radiohdstreaming.com/listen/alabanza/radio',
+  },
+  {
+    id: 'rad-777',
+    title: '777 Radio Cristiana',
+    artist: 'Internacional · Alabanza 24/7',
+    album: 'Emisora en vivo',
+    artwork: 'https://radioscristianasdelmundo.com/sites/default/files/2022-07/al-fin-rock-mexico.png',
+    streamUrl: 'https://stream.zeno.fm/xyrde5hmvy8uv',
+  },
+  {
+    id: 'rad-891',
+    title: '89.1 Genesis',
+    artist: 'Internacional · Música contemporánea',
+    album: 'Emisora en vivo',
+    artwork: 'https://radioscristianasdelmundo.com/sites/default/files/2024-06/alas-del-viento-fm-colombia.png',
+    streamUrl: 'https://stream.zeno.fm/15bt7pz5708uv',
+  },
+  {
+    id: 'rad-alfin',
+    title: 'Al Fin Rock',
+    artist: 'México · Rock cristiano',
+    album: 'Emisora en vivo',
+    artwork: 'https://radioscristianasdelmundo.com/sites/default/files/2022-07/al-fin-rock-mexico.png',
+    streamUrl: 'https://stream.zeno.fm/xygvbwnn2nhvv',
+  },
+  {
+    id: 'rad-armonia',
+    title: 'Radio Armonía',
+    artist: 'Chile · Música y reflexión',
+    album: 'Emisora en vivo',
+    artwork: 'https://radioscristianasdelmundo.com/sites/default/files/2026-07/logo-armonia_0.png',
+    streamUrl: 'https://audio.armonia.cl/1.mp3',
+  },
+  {
+    id: 'rad-faro',
+    title: 'Radio Faro de Gracia',
+    artist: 'Internacional · Sana doctrina',
+    album: 'Emisora en vivo',
+    artwork: 'https://radioscristianasdelmundo.com/sites/default/files/2023-11/11390020_1592531301011188_6669332889114195484_n-compressor-compressor_0.png',
+    streamUrl: 'https://radiorfg.com/listen/radio_faro_de_gracia/radio.mp3',
+  },
+  {
+    id: 'rad-hrvc',
+    title: 'HRVC',
+    artist: 'Honduras · La voz evangélica',
+    album: 'Emisora en vivo',
+    artwork: 'https://radioscristianasdelmundo.com/sites/default/files/2022-07/logo-hrvc_0.png',
+    streamUrl: 'https://stream.playerlive.info:8021/HRVC.aac',
+  },
+  {
+    id: 'rad-salvacion',
+    title: 'Radio la Salvación',
+    artist: 'Argentina · Alabanza en vivo',
+    album: 'Emisora en vivo',
+    artwork: 'https://radioscristianasdelmundo.com/sites/default/files/2026-11/radio-la-salvacion-argentina.png',
+    streamUrl: 'https://stream.zeno.fm/z4uks4umcc9uv',
+  },
+  {
+    id: 'rad-getsemani',
+    title: 'Estéreo Getsemaní',
+    artist: 'Internacional · Alabanza y palabra',
+    album: 'Emisora en vivo',
+    artwork: 'https://radioscristianasdelmundo.com/sites/default/files/2023-10/estereo-getsemani.png',
+    streamUrl: 'https://stream.zeno.fm/0x5qd65g09duv',
+  },
+  {
+    id: 'rad-guate',
+    title: 'Radio Cristiana Guatemala',
+    artist: 'Guatemala · Alabanza y oración',
+    album: 'Emisora en vivo',
+    artwork: 'https://radioscristianasdelmundo.com/sites/default/files/2026-12/Radio%20Cristiana%20Guatemalteca-Guatemala.png',
+    streamUrl: 'https://stream.zeno.fm/ee11acwxcfhvv',
+  },
+  {
+    id: 'rad-eternidad',
+    title: 'Radio Eternidad',
+    artist: 'Internacional · Sana doctrina',
+    album: 'Emisora en vivo',
+    artwork: 'https://radioscristianasdelmundo.com/sites/default/files/2025-11/Radio-Eternidad.png',
+    streamUrl: 'https://cast5.my-control-panel.com/proxy/radioete/stream?type=.mp3',
+  },
 ];
 
 const FALLBACK_TRACKS: Track[] = [
@@ -336,6 +489,8 @@ export default function App() {
   const [entryVisible, setEntryVisible] = useState(true);
   const [entryLeaving, setEntryLeaving] = useState(false);
   const [tab, setTab] = useState<TabId>('home');
+  const [christianRadioView, setChristianRadioView] = useState(false);
+  const [radioFilter, setRadioFilter] = useState('');
   const [libSection, setLibSection] = useState<LibrarySection>('menu');
   const [selectedArtist, setSelectedArtist] = useState<string | null>(null);
   const [selectedAlbum, setSelectedAlbum] = useState<string | null>(null);
@@ -569,6 +724,7 @@ export default function App() {
   };
 
   const buildStreamUrl = (track: Track, save = saveQueueRef.current) => {
+    if (track.streamUrl) return track.streamUrl;
     const queryStr = `${track.title} ${track.artist} audio`;
     const durSec = track.durationMs ? Math.round(track.durationMs / 1000) : 0;
     return `${ORACLE_AUDIO_BRIDGE}/stream?q=${encodeURIComponent(queryStr)}${
@@ -1186,6 +1342,7 @@ export default function App() {
             if (
               q.length > 1 &&
               curTrack &&
+              !curTrack.streamUrl &&
               warmedNextKeyRef.current !== curKey &&
               Number.isFinite(dur) &&
               dur > 10 &&
@@ -1193,7 +1350,7 @@ export default function App() {
             ) {
               warmedNextKeyRef.current = curKey;
               const nextTrack = q[(idx + 1) % q.length];
-              if (nextTrack) {
+              if (nextTrack && !nextTrack.streamUrl) {
                 const nextQ = `${nextTrack.title} ${nextTrack.artist} audio`;
                 const nextDur = nextTrack.durationMs
                   ? Math.round(nextTrack.durationMs / 1000)
@@ -1209,6 +1366,8 @@ export default function App() {
 
             if (
               canRunCrossfade() &&
+              curTrack &&
+              !curTrack.streamUrl &&
               !crossfadingRef.current &&
               Number.isFinite(dur) &&
               dur > 15 &&
@@ -1359,26 +1518,194 @@ export default function App() {
 
       {tab === 'explore' && (
         <>
-          <div className="page-header">
-            <h1 className="page-title">Explorar</h1>
-            <BrandBadge />
-          </div>
+          {!christianRadioView ? (
+            <>
+              <div className="page-header">
+                <h1 className="page-title">Explorar</h1>
+                <BrandBadge />
+              </div>
 
-          <div className="section">
-            <h2 className="section-title">Explorar por género</h2>
-            <div className="genre-grid">
-              {GENRES.map((g) => (
-                <div
-                  key={g.name}
-                  className="genre-card"
-                  style={{ background: g.color }}
-                  onClick={() => openGenre(g.query, g.name)}
-                >
-                  {g.name}
+              <div className="section">
+                <h2 className="section-title">Explorar por género</h2>
+                <div className="genre-grid">
+                  {GENRES.map((g) => (
+                    <div
+                      key={g.name}
+                      className="genre-card"
+                      style={{
+                        background: g.color,
+                        justifyContent: g.isRadioList ? 'space-between' : 'flex-end',
+                        flexDirection: g.isRadioList ? 'column' : 'row',
+                        alignItems: g.isRadioList ? 'flex-start' : 'flex-end',
+                      }}
+                      onClick={() => {
+                        if (g.isRadioList) {
+                          setChristianRadioView(true);
+                          setRadioFilter('');
+                        } else {
+                          openGenre(g.query, g.name);
+                        }
+                      }}
+                    >
+                      {g.isRadioList && (
+                        <span
+                          style={{
+                            fontSize: 12,
+                            fontWeight: 600,
+                            opacity: 0.9,
+                            display: 'inline-flex',
+                            alignItems: 'center',
+                            gap: 6,
+                          }}
+                        >
+                          <Radio size={14} /> En vivo
+                        </span>
+                      )}
+                      <span>{g.name}</span>
+                    </div>
+                  ))}
                 </div>
-              ))}
-            </div>
-          </div>
+              </div>
+            </>
+          ) : (() => {
+            const filteredRadios = CHRISTIAN_RADIOS.filter(
+              (r) =>
+                r.title.toLowerCase().includes(radioFilter.trim().toLowerCase()) ||
+                r.artist.toLowerCase().includes(radioFilter.trim().toLowerCase())
+            );
+            const playRandomRadio = () => {
+              const pick =
+                CHRISTIAN_RADIOS[Math.floor(Math.random() * CHRISTIAN_RADIOS.length)];
+              playTrack(pick, CHRISTIAN_RADIOS, false);
+            };
+            return (
+              <div className="section">
+                <div
+                  style={{
+                    display: 'flex',
+                    alignItems: 'center',
+                    justifyContent: 'space-between',
+                    marginBottom: 14,
+                  }}
+                >
+                  <button
+                    className="back-btn"
+                    onClick={() => setChristianRadioView(false)}
+                  >
+                    <ChevronLeft size={20} /> Explorar
+                  </button>
+                  <BrandBadge />
+                </div>
+
+                <div className="playlist-hero">
+                  <div
+                    className="collage-lg"
+                    style={{
+                      display: 'flex',
+                      alignItems: 'center',
+                      justifyContent: 'center',
+                      background:
+                        'linear-gradient(135deg, #6b1d4a 0%, #b82147 55%, #371b58 100%)',
+                    }}
+                  >
+                    <Radio size={68} color="#ffffff" />
+                  </div>
+                  <h2
+                    className="section-title"
+                    style={{ fontSize: 24, marginBottom: 4 }}
+                  >
+                    Emisoras Cristianas
+                  </h2>
+                  <div style={{ color: 'var(--text-secondary)', fontSize: 13 }}>
+                    {CHRISTIAN_RADIOS.length} emisoras en vivo · Perú y el mundo
+                  </div>
+                  <div className="playlist-actions">
+                    <button
+                      className="btn-play-pill"
+                      onClick={() =>
+                        playTrack(CHRISTIAN_RADIOS[0], CHRISTIAN_RADIOS, false)
+                      }
+                    >
+                      <Play size={18} fill="currentColor" /> Reproducir
+                    </button>
+                    <button
+                      className="btn-shuffle-pill"
+                      onClick={playRandomRadio}
+                    >
+                      <Shuffle size={17} /> Aleatorio
+                    </button>
+                  </div>
+                </div>
+
+                <div className="search-box" style={{ margin: '0 0 12px' }}>
+                  <Search size={18} color="#98989f" />
+                  <input
+                    type="text"
+                    placeholder="Buscar emisora o país"
+                    value={radioFilter}
+                    onChange={(e) => setRadioFilter(e.target.value)}
+                  />
+                </div>
+
+                <div className="track-list" style={{ margin: '0 -20px' }}>
+                  {filteredRadios.map((station) => {
+                    const num =
+                      CHRISTIAN_RADIOS.findIndex((r) => r.id === station.id) + 1;
+                    const active = currentTrack?.id === station.id;
+                    return (
+                      <div
+                        key={station.id}
+                        className="track-row"
+                        onClick={() =>
+                          playTrack(station, CHRISTIAN_RADIOS, false)
+                        }
+                      >
+                        <span
+                          style={{
+                            width: 22,
+                            textAlign: 'center',
+                            fontSize: 13,
+                            fontWeight: 700,
+                            color: active ? 'var(--accent)' : 'var(--text-secondary)',
+                            flexShrink: 0,
+                          }}
+                        >
+                          {num}
+                        </span>
+                        <img
+                          className="track-art"
+                          src={station.artwork}
+                          alt={station.title}
+                        />
+                        <div className="track-info">
+                          <div
+                            className={`track-title ${active ? 'active' : ''}`}
+                          >
+                            {station.title}
+                          </div>
+                          <div className="track-artist">{station.artist}</div>
+                        </div>
+                        <span
+                          style={{
+                            fontSize: 11,
+                            fontWeight: 600,
+                            padding: '4px 8px',
+                            borderRadius: 999,
+                            background: active
+                              ? 'rgba(250, 36, 60, 0.22)'
+                              : 'rgba(255, 255, 255, 0.08)',
+                            color: active ? '#ff6b81' : 'var(--text-secondary)',
+                          }}
+                        >
+                          EN VIVO
+                        </span>
+                      </div>
+                    );
+                  })}
+                </div>
+              </div>
+            );
+          })()}
         </>
       )}
 
@@ -2446,7 +2773,10 @@ export default function App() {
         </button>
         <button
           className={`nav-item ${tab === 'explore' ? 'active' : ''}`}
-          onClick={() => setTab('explore')}
+          onClick={() => {
+            setTab('explore');
+            setChristianRadioView(false);
+          }}
         >
           <Compass size={20} />
           <span>Explorar</span>

@@ -5,6 +5,7 @@ export interface Track {
   album: string;
   artwork: string;
   previewUrl?: string;
+  streamUrl?: string;
   durationMs?: number;
 }
 
