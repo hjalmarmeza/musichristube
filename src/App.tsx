@@ -21,12 +21,13 @@ import {
   Play,
   Plus,
   Radio,
+  Repeat,
+  Repeat1,
   Search,
   Share,
   Shuffle,
   SkipBack,
   SkipForward,
-  Star,
   Trash2,
   X,
 } from 'lucide-react';
@@ -643,6 +644,7 @@ export default function App() {
     | { mode: 'rename'; playlistId: string; value: string }
     | { mode: 'import-apple'; value: string }
     | { mode: 'delete'; playlistId: string; name: string }
+    | { mode: 'restore-backup'; playlists?: Playlist[]; favorites?: Track[]; fileName: string }
     | null
   >(null);
   const [songMenuTrack, setSongMenuTrack] = useState<Track | null>(null);
@@ -654,6 +656,8 @@ export default function App() {
   const [searchError, setSearchError] = useState<string | null>(null);
   const [featuredTracks, setFeaturedTracks] = useState<Track[]>(FALLBACK_TRACKS);
   const [homeTracks, setHomeTracks] = useState<Track[]>([]);
+  const [homeLoading, setHomeLoading] = useState(false);
+  const [homeError, setHomeError] = useState(false);
 
   const [favorites, setFavorites] = useState<Track[]>(() => {
     try {
@@ -692,6 +696,9 @@ export default function App() {
   const [slowBuffer, setSlowBuffer] = useState(false);
   const [playerNotice, setPlayerNotice] = useState<string | null>(null);
   const [fullPlayerOpen, setFullPlayerOpen] = useState(false);
+  const [queueOpen, setQueueOpen] = useState(false);
+  const [shuffleOn, setShuffleOn] = useState(false);
+  const [repeatMode, setRepeatMode] = useState<'off' | 'all' | 'one'>('all');
   const [currentTime, setCurrentTime] = useState(0);
   const [duration, setDuration] = useState(0);
   const [isScrubbing, setIsScrubbing] = useState(false);
@@ -709,6 +716,11 @@ export default function App() {
   const saveQueueRef = useRef<boolean>(false);
   const warmedNextKeyRef = useRef<string | null>(null);
   const noticeTimerRef = useRef<number | null>(null);
+  const skipSearchDebounceRef = useRef<boolean>(false);
+  const shuffleRef = useRef<boolean>(false);
+  shuffleRef.current = shuffleOn;
+  const repeatModeRef = useRef<'off' | 'all' | 'one'>('all');
+  repeatModeRef.current = repeatMode;
   const queueStateRef = useRef<{ queue: Track[]; currentIndex: number }>({
     queue: [],
     currentIndex: -1,
@@ -789,6 +801,56 @@ export default function App() {
     };
   }, []);
 
+  const loadHomeSuggestions = (forceFeatured = false) => {
+    setHomeLoading(true);
+    setHomeError(false);
+
+    const TWO_HOURS = 2 * 60 * 60 * 1000;
+    let featuredPromise: Promise<boolean> = Promise.resolve(true);
+    try {
+      const saved = JSON.parse(localStorage.getItem('mct_featured_cache') || 'null');
+      if (
+        !forceFeatured &&
+        saved &&
+        Date.now() - saved.ts < TWO_HOURS &&
+        Array.isArray(saved.tracks) &&
+        saved.tracks.length > 0
+      ) {
+        setFeaturedTracks(saved.tracks);
+      } else {
+        const prevPool = saved?.pool || '';
+        const candidates = FEATURED_POOLS.filter((p) => p !== prevPool);
+        const pick1 = candidates[Math.floor(Math.random() * candidates.length)];
+        featuredPromise = searchItunes(pick1)
+          .then((tracks) => {
+            if (tracks.length > 0) {
+              const shuffled = [...tracks].sort(() => Math.random() - 0.5).slice(0, 6);
+              setFeaturedTracks(shuffled);
+              localStorage.setItem(
+                'mct_featured_cache',
+                JSON.stringify({ ts: Date.now(), pool: pick1, tracks: shuffled })
+              );
+            }
+            return true;
+          })
+          .catch(() => false);
+      }
+    } catch {}
+
+    const pick2 = FEATURED_POOLS[Math.floor(Math.random() * FEATURED_POOLS.length)];
+    const homePromise = searchItunes(pick2)
+      .then((tracks) => {
+        setHomeTracks([...tracks].sort(() => Math.random() - 0.5).slice(0, 10));
+        return true;
+      })
+      .catch(() => false);
+
+    Promise.all([featuredPromise, homePromise]).then(([okFeatured, okHome]) => {
+      setHomeLoading(false);
+      if (!okFeatured && !okHome) setHomeError(true);
+    });
+  };
+
   useEffect(() => {
     const shareId = new URLSearchParams(window.location.search).get('playlist');
     if (shareId) {
@@ -810,38 +872,15 @@ export default function App() {
         .catch(() => {});
     }
 
-    const TWO_HOURS = 2 * 60 * 60 * 1000;
-    try {
-      const saved = JSON.parse(localStorage.getItem('mct_featured_cache') || 'null');
-      if (saved && Date.now() - saved.ts < TWO_HOURS && Array.isArray(saved.tracks) && saved.tracks.length > 0) {
-        setFeaturedTracks(saved.tracks);
-      } else {
-        const prevPool = saved?.pool || '';
-        const candidates = FEATURED_POOLS.filter((p) => p !== prevPool);
-        const pick1 = candidates[Math.floor(Math.random() * candidates.length)];
-        searchItunes(pick1)
-          .then((tracks) => {
-            if (tracks.length > 0) {
-              const shuffled = [...tracks].sort(() => Math.random() - 0.5).slice(0, 6);
-              setFeaturedTracks(shuffled);
-              localStorage.setItem(
-                'mct_featured_cache',
-                JSON.stringify({ ts: Date.now(), pool: pick1, tracks: shuffled })
-              );
-            }
-          })
-          .catch(() => {});
-      }
-    } catch {}
-
-    const pick2 = FEATURED_POOLS[Math.floor(Math.random() * FEATURED_POOLS.length)];
-    searchItunes(pick2)
-      .then((tracks) => setHomeTracks([...tracks].sort(() => Math.random() - 0.5).slice(0, 10)))
-      .catch(() => {});
+    loadHomeSuggestions(false);
   }, []);
 
   useEffect(() => {
     if (tab !== 'search') return;
+    if (skipSearchDebounceRef.current) {
+      skipSearchDebounceRef.current = false;
+      return;
+    }
     const trimmed = query.trim();
     if (!trimmed) {
       setSearchResults([]);
@@ -1011,12 +1050,54 @@ export default function App() {
     clearCrossfade();
 
     const baseIdx = idx >= 0 ? idx : 0;
-    const nextIdx = (baseIdx + delta + q.length) % q.length;
+    const active = getActiveAudio();
+    const standby = getStandbyAudio();
+
+    if (
+      isAuto &&
+      delta === 1 &&
+      repeatModeRef.current === 'one' &&
+      !q[baseIdx]?.streamUrl &&
+      active
+    ) {
+      autoAdvanceRef.current = true;
+      setCurrentTime(0);
+      active.currentTime = 0;
+      active.volume = 1;
+      active
+        .play()
+        .then(() => {
+          setIsPlaying(true);
+          setIsBuffering(false);
+        })
+        .catch(() => {});
+      return;
+    }
+
+    if (
+      isAuto &&
+      delta === 1 &&
+      repeatModeRef.current === 'off' &&
+      !shuffleRef.current &&
+      baseIdx === q.length - 1
+    ) {
+      autoAdvanceRef.current = false;
+      setIsPlaying(false);
+      setIsBuffering(false);
+      return;
+    }
+
+    let nextIdx = (baseIdx + delta + q.length) % q.length;
+    if (delta === 1 && shuffleRef.current && q.length > 1) {
+      let rand = baseIdx;
+      while (rand === baseIdx) {
+        rand = Math.floor(Math.random() * q.length);
+      }
+      nextIdx = rand;
+    }
     const nextTrack = q[nextIdx];
     if (!nextTrack) return;
 
-    const active = getActiveAudio();
-    const standby = getStandbyAudio();
     if (standby && !standby.paused) {
       standby.pause();
       standby.volume = 0;
@@ -1040,6 +1121,40 @@ export default function App() {
 
     setCurrentIndex(nextIdx);
     setPlayNonce((n) => n + 1);
+    setRecent((prev) =>
+      [nextTrack, ...prev.filter((t) => t.id !== nextTrack.id)].slice(0, 15)
+    );
+  };
+
+  const jumpToQueueIndex = (targetIdx: number) => {
+    const { queue: q } = queueStateRef.current;
+    const nextTrack = q[targetIdx];
+    if (!nextTrack) return;
+
+    clearCrossfade();
+    const active = getActiveAudio();
+    const standby = getStandbyAudio();
+    if (standby && !standby.paused) {
+      standby.pause();
+      standby.volume = 0;
+    }
+
+    const streamUrl = buildStreamUrl(nextTrack);
+    autoAdvanceRef.current = false;
+    expectedStreamUrlRef.current = streamUrl;
+    alreadyPlayingIdRef.current = `${nextTrack.id}:${targetIdx}`;
+    setCurrentTime(0);
+    setDuration(0);
+    setIsBuffering(true);
+    setIsPlaying(false);
+    if (active) {
+      active.src = streamUrl;
+      active.volume = 1;
+      active.play().catch(() => {});
+    }
+    setCurrentIndex(targetIdx);
+    setPlayNonce((n) => n + 1);
+    setQueueOpen(false);
     setRecent((prev) =>
       [nextTrack, ...prev.filter((t) => t.id !== nextTrack.id)].slice(0, 15)
     );
@@ -1204,9 +1319,26 @@ export default function App() {
   };
 
   const openGenre = (genreQuery: string, genreName: string) => {
+    skipSearchDebounceRef.current = true;
     setQuery(genreName);
     setTab('search');
     runSearch(genreQuery);
+  };
+
+  const startArtistStation = async (artist: string) => {
+    showNotice(`Creando estación de ${artist}...`, 8000);
+    try {
+      const results = await searchItunes(artist);
+      if (results.length === 0) {
+        showNotice(`No se encontraron canciones de ${artist}.`);
+        return;
+      }
+      const shuffled = [...results].sort(() => Math.random() - 0.5);
+      playTrack(shuffled[0], shuffled, false);
+      showNotice(`Estación de ${artist} iniciada`, 3000);
+    } catch {
+      showNotice('No se pudo crear la estación ahora mismo.');
+    }
   };
 
   const createPlaylist = () => {
@@ -1217,6 +1349,7 @@ export default function App() {
     const urlMatch = rawInput.match(/https:\/\/music\.apple\.com\/[^\s]+/i);
     const cleanUrl = urlMatch ? urlMatch[0] : rawInput.trim();
     setImportingApple(true);
+    showNotice('Importando playlist de Apple Music...', 15000);
     try {
       const res = await fetch(
         `${ORACLE_AUDIO_BRIDGE}/import-apple?url=${encodeURIComponent(cleanUrl)}`
@@ -1283,6 +1416,18 @@ export default function App() {
   const submitPlaylistDialog = (e?: React.FormEvent) => {
     if (e) e.preventDefault();
     if (!playlistDialog) return;
+
+    if (playlistDialog.mode === 'restore-backup') {
+      if (Array.isArray(playlistDialog.playlists)) {
+        updatePlaylists(() => playlistDialog.playlists as Playlist[]);
+      }
+      if (Array.isArray(playlistDialog.favorites)) {
+        setFavorites(playlistDialog.favorites);
+      }
+      setPlaylistDialog(null);
+      showNotice('¡Copia de seguridad restaurada correctamente!');
+      return;
+    }
 
     if (playlistDialog.mode === 'delete') {
       const { playlistId, name } = playlistDialog;
@@ -1378,7 +1523,7 @@ export default function App() {
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
     a.href = url;
-    a.download = 'musichristube-backup.json';
+    a.download = 'musichris-backup.json';
     a.click();
     URL.revokeObjectURL(url);
   };
@@ -1390,11 +1535,18 @@ export default function App() {
     reader.onload = () => {
       try {
         const parsed = JSON.parse(String(reader.result || '{}'));
-        if (Array.isArray(parsed.playlists)) {
-          updatePlaylists(() => parsed.playlists);
+        const hasPlaylists = Array.isArray(parsed.playlists);
+        const hasFavorites = Array.isArray(parsed.favorites);
+        if (!hasPlaylists && !hasFavorites) {
+          showNotice('El archivo de respaldo no tiene playlists ni favoritas válidas.');
+          return;
         }
-        if (Array.isArray(parsed.favorites)) setFavorites(parsed.favorites);
-        showNotice('¡Copia de seguridad restaurada correctamente!');
+        setPlaylistDialog({
+          mode: 'restore-backup',
+          playlists: hasPlaylists ? parsed.playlists : undefined,
+          favorites: hasFavorites ? parsed.favorites : undefined,
+          fileName: file.name,
+        });
       } catch {
         showNotice('El archivo de respaldo no es válido.');
       }
@@ -1660,6 +1812,40 @@ export default function App() {
             </div>
           )}
 
+          {homeLoading && homeTracks.length === 0 && (
+            <div className="section">
+              <div
+                style={{
+                  display: 'flex',
+                  alignItems: 'center',
+                  gap: 8,
+                  color: 'var(--text-secondary)',
+                  fontSize: 14,
+                  padding: '8px 0',
+                }}
+              >
+                <Loader2 size={16} className="spin" /> Cargando recomendaciones...
+              </div>
+            </div>
+          )}
+
+          {!homeLoading && homeError && homeTracks.length === 0 && (
+            <div className="section">
+              <div className="empty-state" style={{ padding: '16px 0', textAlign: 'left' }}>
+                <p style={{ margin: '0 0 10px' }}>
+                  No se pudieron cargar recomendaciones. Revisa tu conexión.
+                </p>
+                <button
+                  type="button"
+                  className="pill-btn"
+                  onClick={() => loadHomeSuggestions(true)}
+                >
+                  Reintentar
+                </button>
+              </div>
+            </div>
+          )}
+
           {homeTracks.length > 0 && (
             <div className="section">
               <h2 className="section-title">Para ti</h2>
@@ -1881,6 +2067,19 @@ export default function App() {
                         >
                           EN VIVO
                         </span>
+                        <button
+                          className={`icon-btn ${isLiked(station.id) ? 'liked' : ''}`}
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            toggleLike(station);
+                          }}
+                          aria-label={isLiked(station.id) ? 'Quitar de favoritas' : 'Agregar a favoritas'}
+                        >
+                          <Heart
+                            size={17}
+                            fill={isLiked(station.id) ? 'currentColor' : 'none'}
+                          />
+                        </button>
                       </div>
                     );
                   })}
@@ -2263,7 +2462,7 @@ export default function App() {
                                   {track.artist}
                                 </div>
                               </div>
-                              {editingPlaylist && (
+                              {editingPlaylist ? (
                                 <div style={{ display: 'flex', gap: 2 }}>
                                   <button
                                     className="icon-btn"
@@ -2297,6 +2496,20 @@ export default function App() {
                                     <Trash2 size={16} />
                                   </button>
                                 </div>
+                              ) : (
+                                <button
+                                  className={`icon-btn ${isLiked(track.id) ? 'liked' : ''}`}
+                                  onClick={(e) => {
+                                    e.stopPropagation();
+                                    toggleLike(track);
+                                  }}
+                                  aria-label={isLiked(track.id) ? 'Quitar de favoritas' : 'Agregar a favoritas'}
+                                >
+                                  <Heart
+                                    size={18}
+                                    fill={isLiked(track.id) ? 'currentColor' : 'none'}
+                                  />
+                                </button>
                               )}
                             </div>
                           ))}
@@ -2362,6 +2575,26 @@ export default function App() {
                 return (
                   <>
                     <h2 className="page-title" style={{ marginBottom: 14 }}>Playlists</h2>
+                    {importingApple && (
+                      <div
+                        style={{
+                          display: 'flex',
+                          alignItems: 'center',
+                          gap: 8,
+                          padding: '10px 14px',
+                          marginBottom: 14,
+                          borderRadius: 12,
+                          background: 'rgba(250, 36, 60, 0.14)',
+                          border: '1px solid rgba(250, 36, 60, 0.35)',
+                          color: '#ff8a9c',
+                          fontSize: 13,
+                          fontWeight: 600,
+                        }}
+                      >
+                        <Loader2 size={16} className="spin" />
+                        Importando playlist de Apple Music...
+                      </div>
+                    )}
                     {playlists.length > 0 && (
                       <div className="search-box" style={{ margin: '0 0 14px' }}>
                         <Search size={18} color="#98989f" />
@@ -2530,6 +2763,31 @@ export default function App() {
                               </div>
                               <div className="track-artist">{track.album}</div>
                             </div>
+                            {!track.streamUrl && (
+                              <button
+                                className="icon-btn"
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  addTrackToPlaylist(track);
+                                }}
+                                aria-label="Añadir a playlist"
+                              >
+                                <Plus size={18} />
+                              </button>
+                            )}
+                            <button
+                              className={`icon-btn ${isLiked(track.id) ? 'liked' : ''}`}
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                toggleLike(track);
+                              }}
+                              aria-label={isLiked(track.id) ? 'Quitar de favoritas' : 'Agregar a favoritas'}
+                            >
+                              <Heart
+                                size={18}
+                                fill={isLiked(track.id) ? 'currentColor' : 'none'}
+                              />
+                            </button>
                           </div>
                         ))}
                     </div>
@@ -2595,6 +2853,31 @@ export default function App() {
                               </div>
                               <div className="track-artist">{track.artist}</div>
                             </div>
+                            {!track.streamUrl && (
+                              <button
+                                className="icon-btn"
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  addTrackToPlaylist(track);
+                                }}
+                                aria-label="Añadir a playlist"
+                              >
+                                <Plus size={18} />
+                              </button>
+                            )}
+                            <button
+                              className={`icon-btn ${isLiked(track.id) ? 'liked' : ''}`}
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                toggleLike(track);
+                              }}
+                              aria-label={isLiked(track.id) ? 'Quitar de favoritas' : 'Agregar a favoritas'}
+                            >
+                              <Heart
+                                size={18}
+                                fill={isLiked(track.id) ? 'currentColor' : 'none'}
+                              />
+                            </button>
                           </div>
                         ))}
                     </div>
@@ -2741,6 +3024,31 @@ export default function App() {
                           </div>
                           <div className="track-artist">{track.artist}</div>
                         </div>
+                        {!track.streamUrl && (
+                          <button
+                            className="icon-btn"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              addTrackToPlaylist(track);
+                            }}
+                            aria-label="Añadir a playlist"
+                          >
+                            <Plus size={18} />
+                          </button>
+                        )}
+                        <button
+                          className={`icon-btn ${isLiked(track.id) ? 'liked' : ''}`}
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            toggleLike(track);
+                          }}
+                          aria-label={isLiked(track.id) ? 'Quitar de favoritas' : 'Agregar a favoritas'}
+                        >
+                          <Heart
+                            size={18}
+                            fill={isLiked(track.id) ? 'currentColor' : 'none'}
+                          />
+                        </button>
                       </div>
                     ))}
                   </div>
@@ -2862,6 +3170,15 @@ export default function App() {
 
       {playerNotice && (
         <div
+          role="status"
+          title="Tocar para cerrar"
+          onClick={() => {
+            if (noticeTimerRef.current !== null) {
+              clearTimeout(noticeTimerRef.current);
+              noticeTimerRef.current = null;
+            }
+            setPlayerNotice(null);
+          }}
           style={{
             position: 'fixed',
             top: 'calc(16px + var(--safe-top))',
@@ -2877,6 +3194,7 @@ export default function App() {
             textAlign: 'center',
             zIndex: 90,
             boxShadow: '0 8px 24px rgba(0,0,0,0.45)',
+            cursor: 'pointer',
           }}
         >
           {playerNotice}
@@ -2947,7 +3265,10 @@ export default function App() {
               gap: 4,
               fontSize: 15,
             }}
-            onClick={() => setFullPlayerOpen(false)}
+            onClick={() => {
+              setQueueOpen(false);
+              setFullPlayerOpen(false);
+            }}
             aria-label="Cerrar reproductor"
           >
             <ChevronDown size={24} /> Cerrar
@@ -3037,13 +3358,16 @@ export default function App() {
                 type="range"
                 className="progress-bar"
                 min={0}
-                max={duration || 30}
-                value={isScrubbing ? scrubTime : currentTime}
+                max={duration > 0 ? duration : 1}
+                disabled={duration <= 0}
+                value={duration > 0 ? (isScrubbing ? scrubTime : currentTime) : 0}
                 onPointerDown={() => {
+                  if (duration <= 0) return;
                   setIsScrubbing(true);
                   setScrubTime(currentTime);
                 }}
                 onChange={(e) => {
+                  if (duration <= 0) return;
                   const t = Number(e.target.value);
                   setScrubTime(t);
                   if (!isScrubbing) {
@@ -3053,6 +3377,7 @@ export default function App() {
                   }
                 }}
                 onPointerUp={() => {
+                  if (duration <= 0) return;
                   const a = getActiveAudio();
                   if (a) {
                     a.currentTime = scrubTime;
@@ -3062,6 +3387,7 @@ export default function App() {
                   setIsScrubbing(false);
                 }}
                 onTouchEnd={() => {
+                  if (duration <= 0) return;
                   const a = getActiveAudio();
                   if (a) {
                     a.currentTime = scrubTime;
@@ -3073,7 +3399,7 @@ export default function App() {
               />
               <div className="time-row">
                 <span>{formatTime(isScrubbing ? scrubTime : currentTime)}</span>
-                <span>{formatTime(duration)}</span>
+                <span>{duration > 0 ? formatTime(duration) : '--:--'}</span>
               </div>
             </>
           )}
@@ -3083,10 +3409,15 @@ export default function App() {
               className="icon-btn"
               style={{ color: '#ffffff' }}
               onClick={playPrev}
+              aria-label="Anterior"
             >
               <SkipBack size={32} />
             </button>
-            <button className="play-btn-lg" onClick={togglePlay}>
+            <button
+              className="play-btn-lg"
+              onClick={togglePlay}
+              aria-label={isPlaying ? 'Pausar' : 'Reproducir'}
+            >
               {isBuffering ? (
                 <Loader2 size={30} className="spin" />
               ) : isPlaying ? (
@@ -3099,10 +3430,138 @@ export default function App() {
               className="icon-btn"
               style={{ color: '#ffffff' }}
               onClick={playNext}
+              aria-label="Siguiente"
             >
               <SkipForward size={32} />
             </button>
           </div>
+
+          <div
+            style={{
+              display: 'flex',
+              alignItems: 'center',
+              justifyContent: 'space-around',
+              marginTop: 18,
+            }}
+          >
+            {!currentTrack.streamUrl && (
+              <button
+                className="icon-btn"
+                style={{
+                  color: shuffleOn ? '#fa243c' : 'rgba(255,255,255,0.6)',
+                  background: shuffleOn ? 'rgba(250, 36, 60, 0.16)' : 'transparent',
+                  borderRadius: 10,
+                  padding: 8,
+                }}
+                onClick={() => setShuffleOn((s) => !s)}
+                aria-label="Aleatorio"
+              >
+                <Shuffle size={20} />
+              </button>
+            )}
+            {queue.length > 1 && (
+              <button
+                className="icon-btn"
+                style={{
+                  color: queueOpen ? '#fa243c' : 'rgba(255,255,255,0.75)',
+                  background: queueOpen ? 'rgba(250, 36, 60, 0.16)' : 'transparent',
+                  borderRadius: 10,
+                  padding: '6px 12px',
+                  gap: 6,
+                  fontSize: 13,
+                  fontWeight: 600,
+                }}
+                onClick={() => setQueueOpen(true)}
+                aria-label="A continuación"
+              >
+                <ListMusic size={18} />
+                A continuación
+              </button>
+            )}
+            {!currentTrack.streamUrl && (
+              <button
+                className="icon-btn"
+                style={{
+                  color: repeatMode !== 'off' ? '#fa243c' : 'rgba(255,255,255,0.6)',
+                  background: repeatMode !== 'off' ? 'rgba(250, 36, 60, 0.16)' : 'transparent',
+                  borderRadius: 10,
+                  padding: 8,
+                }}
+                onClick={() =>
+                  setRepeatMode((m) =>
+                    m === 'all' ? 'one' : m === 'one' ? 'off' : 'all'
+                  )
+                }
+                aria-label={
+                  repeatMode === 'one'
+                    ? 'Repetir una canción'
+                    : repeatMode === 'all'
+                      ? 'Repetir lista'
+                      : 'Sin repetición'
+                }
+              >
+                {repeatMode === 'one' ? <Repeat1 size={20} /> : <Repeat size={20} />}
+              </button>
+            )}
+          </div>
+
+          {queueOpen && (
+            <div className="menu-overlay" onClick={() => setQueueOpen(false)}>
+              <div
+                className="menu-sheet"
+                style={{ maxHeight: '65vh', overflowY: 'auto' }}
+                onClick={(e) => e.stopPropagation()}
+              >
+                <div
+                  style={{
+                    display: 'flex',
+                    alignItems: 'center',
+                    justifyContent: 'space-between',
+                    padding: '14px 18px',
+                    borderBottom: '0.5px solid var(--border)',
+                    position: 'sticky',
+                    top: 0,
+                    background: 'var(--bg-secondary)',
+                    zIndex: 1,
+                  }}
+                >
+                  <span style={{ fontWeight: 700, fontSize: 16 }}>
+                    A continuación
+                  </span>
+                  <button
+                    className="icon-btn"
+                    onClick={() => setQueueOpen(false)}
+                    aria-label="Cerrar cola"
+                  >
+                    <X size={18} />
+                  </button>
+                </div>
+                {queue.slice(currentIndex + 1).length === 0 ? (
+                  <div className="empty-state" style={{ padding: 24 }}>
+                    No hay más canciones después de esta.
+                  </div>
+                ) : (
+                  queue.slice(currentIndex + 1, currentIndex + 31).map((t, offset) => {
+                    const targetIdx = currentIndex + 1 + offset;
+                    return (
+                      <div
+                        key={`${t.id}-${targetIdx}`}
+                        className="track-row"
+                        style={{ padding: '10px 18px' }}
+                        onClick={() => jumpToQueueIndex(targetIdx)}
+                      >
+                        <img className="track-art" src={t.artwork} alt={t.title} />
+                        <div className="track-info">
+                          <div className="track-title">{t.title}</div>
+                          <div className="track-artist">{t.artist}</div>
+                        </div>
+                      </div>
+                    );
+                  })
+                )}
+              </div>
+            </div>
+          )}
         </div>
       )}
 
@@ -3190,12 +3649,12 @@ export default function App() {
                       setSongMenuTrack(null);
                     }}
                   >
-                    <Star
+                    <Heart
                       size={20}
                       color={isLiked(songMenuTrack.id) ? '#fa243c' : '#ffffff'}
                       fill={isLiked(songMenuTrack.id) ? '#fa243c' : 'none'}
                     />
-                    <span>{isLiked(songMenuTrack.id) ? 'En favoritos' : 'Favorito'}</span>
+                    <span>{isLiked(songMenuTrack.id) ? 'En favoritas' : 'Favorita'}</span>
                   </button>
                   <button
                     className="menu-quick-btn"
@@ -3215,18 +3674,19 @@ export default function App() {
                     <Share size={20} />
                     <span>Compartir</span>
                   </button>
-                  <button
-                    className="menu-quick-btn"
-                    onClick={() => {
-                      const artist = songMenuTrack.artist;
-                      setSongMenuTrack(null);
-                      setFullPlayerOpen(false);
-                      openGenre(artist, artist);
-                    }}
-                  >
-                    <Radio size={20} />
-                    <span>Crear estación</span>
-                  </button>
+                  {!songMenuTrack.streamUrl && (
+                    <button
+                      className="menu-quick-btn"
+                      onClick={() => {
+                        const artist = songMenuTrack.artist;
+                        setSongMenuTrack(null);
+                        startArtistStation(artist);
+                      }}
+                    >
+                      <Radio size={20} />
+                      <span>Crear estación</span>
+                    </button>
+                  )}
                 </div>
 
                 <button
@@ -3235,17 +3695,19 @@ export default function App() {
                 >
                   <ListMusic size={20} /> Agregar a playlist
                 </button>
-                <button
-                  className="menu-item"
-                  onClick={() => {
-                    const artist = songMenuTrack.artist;
-                    setSongMenuTrack(null);
-                    setFullPlayerOpen(false);
-                    openGenre(artist, artist);
-                  }}
-                >
-                  <Mic2 size={20} /> Ir a {songMenuTrack.artist}
-                </button>
+                {!songMenuTrack.streamUrl && (
+                  <button
+                    className="menu-item"
+                    onClick={() => {
+                      const artist = songMenuTrack.artist;
+                      setSongMenuTrack(null);
+                      setFullPlayerOpen(false);
+                      openGenre(artist, artist);
+                    }}
+                  >
+                    <Mic2 size={20} /> Ir a {songMenuTrack.artist}
+                  </button>
+                )}
                 <button
                   className="menu-item"
                   style={{ borderBottom: 'none' }}
@@ -3333,7 +3795,9 @@ export default function App() {
                   ? 'Renombrar playlist'
                   : playlistDialog.mode === 'import-apple'
                     ? 'Importar de Apple Music'
-                    : 'Eliminar playlist'}
+                    : playlistDialog.mode === 'restore-backup'
+                      ? 'Restaurar copia'
+                      : 'Eliminar playlist'}
             </h3>
             <p style={{ margin: '0 0 14px', fontSize: 13, color: 'var(--text-secondary)' }}>
               {playlistDialog.mode === 'create'
@@ -3344,10 +3808,12 @@ export default function App() {
                     ? 'Ingresa el nuevo nombre para tu playlist.'
                     : playlistDialog.mode === 'import-apple'
                       ? 'Pega el enlace compartido de tu playlist pública de Apple Music.'
-                      : `¿Seguro que quieres eliminar "${playlistDialog.name}"?`}
+                      : playlistDialog.mode === 'restore-backup'
+                        ? `Esto reemplazará tus playlists y favoritas actuales con "${playlistDialog.fileName}" (${playlistDialog.playlists?.length ?? 0} playlists, ${playlistDialog.favorites?.length ?? 0} favoritas).`
+                        : `¿Seguro que quieres eliminar "${playlistDialog.name}"?`}
             </p>
 
-            {playlistDialog.mode !== 'delete' && (
+            {playlistDialog.mode !== 'delete' && playlistDialog.mode !== 'restore-backup' && (
               <input
                 type="text"
                 autoFocus
@@ -3360,7 +3826,7 @@ export default function App() {
                 value={playlistDialog.value}
                 onChange={(e) =>
                   setPlaylistDialog((prev) =>
-                    prev && prev.mode !== 'delete'
+                    prev && prev.mode !== 'delete' && prev.mode !== 'restore-backup'
                       ? { ...prev, value: e.target.value }
                       : prev
                   )
@@ -3380,16 +3846,20 @@ export default function App() {
                 type="submit"
                 className="modal-btn confirm"
                 disabled={
-                  playlistDialog.mode !== 'delete' && !playlistDialog.value.trim()
+                  playlistDialog.mode !== 'delete' &&
+                  playlistDialog.mode !== 'restore-backup' &&
+                  !playlistDialog.value.trim()
                 }
               >
                 {playlistDialog.mode === 'delete'
                   ? 'Eliminar'
-                  : playlistDialog.mode === 'rename'
-                    ? 'Guardar'
-                    : playlistDialog.mode === 'import-apple'
-                      ? 'Importar'
-                      : 'Crear'}
+                  : playlistDialog.mode === 'restore-backup'
+                    ? 'Restaurar'
+                    : playlistDialog.mode === 'rename'
+                      ? 'Guardar'
+                      : playlistDialog.mode === 'import-apple'
+                        ? 'Importar'
+                        : 'Crear'}
               </button>
             </div>
           </form>
