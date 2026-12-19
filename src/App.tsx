@@ -2568,9 +2568,11 @@ export default function App() {
                   );
                 }
 
-                const filteredPlaylists = playlists.filter((p) =>
-                  p.name.toLowerCase().includes(playlistFilter.trim().toLowerCase())
-                );
+                const filteredPlaylists = reorderingPlaylists
+                  ? playlists
+                  : playlists.filter((p) =>
+                      p.name.toLowerCase().includes(playlistFilter.trim().toLowerCase())
+                    );
 
                 return (
                   <>
@@ -2595,7 +2597,7 @@ export default function App() {
                         Importando playlist de Apple Music...
                       </div>
                     )}
-                    {playlists.length > 0 && (
+                    {playlists.length > 0 && !reorderingPlaylists && (
                       <div className="search-box" style={{ margin: '0 0 14px' }}>
                         <Search size={18} color="#98989f" />
                         <input
@@ -2725,6 +2727,7 @@ export default function App() {
                             style={{ borderBottom: 'none' }}
                             onClick={() => {
                               setPlaylistsMenuOpen(false);
+                              setPlaylistFilter('');
                               setReorderingPlaylists(true);
                             }}
                           >
@@ -3659,14 +3662,23 @@ export default function App() {
                   <button
                     className="menu-quick-btn"
                     onClick={() => {
+                      const shareText = `Escucha "${songMenuTrack.title}" de ${songMenuTrack.artist} en MusiChris`;
+                      const shareUrl = 'https://hjalmarmeza.github.io/musichristube/';
                       if (navigator.share) {
                         navigator
                           .share({
                             title: songMenuTrack.title,
-                            text: `Escucha "${songMenuTrack.title}" de ${songMenuTrack.artist} en MusiChris`,
-                            url: 'https://hjalmarmeza.github.io/musichristube/',
+                            text: shareText,
+                            url: shareUrl,
                           })
                           .catch(() => {});
+                      } else if (navigator.clipboard) {
+                        navigator.clipboard
+                          .writeText(`${shareText} · ${shareUrl}`)
+                          .then(() => showNotice('Enlace de canción copiado'))
+                          .catch(() => showNotice(`${shareText} · ${shareUrl}`, 6000));
+                      } else {
+                        showNotice(`${shareText} · ${shareUrl}`, 6000);
                       }
                       setSongMenuTrack(null);
                     }}
