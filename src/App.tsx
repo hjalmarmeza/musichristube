@@ -2196,13 +2196,14 @@ export default function App() {
                       <div
                         key={station.id}
                         className="track-row"
+                        style={{ gap: 10 }}
                         onClick={() =>
                           playTrack(station, CHRISTIAN_RADIOS, false)
                         }
                       >
                         <span
                           style={{
-                            width: 22,
+                            width: 18,
                             textAlign: 'center',
                             fontSize: 13,
                             fontWeight: 700,
@@ -2222,49 +2223,46 @@ export default function App() {
                           >
                             {station.title}
                           </div>
-                          <div className="track-artist">{station.artist}</div>
+                          <div className="track-artist">
+                            {active ? (
+                              <span style={{ color: '#ff6b81', fontWeight: 600 }}>
+                                ● En vivo ·{' '}
+                              </span>
+                            ) : null}
+                            {station.artist}
+                          </div>
                         </div>
-                        <span
-                          style={{
-                            fontSize: 11,
-                            fontWeight: 600,
-                            padding: '4px 8px',
-                            borderRadius: 999,
-                            background: active
-                              ? 'rgba(250, 36, 60, 0.22)'
-                              : 'rgba(255, 255, 255, 0.08)',
-                            color: active ? '#ff6b81' : 'var(--text-secondary)',
-                          }}
-                        >
-                          EN VIVO
-                        </span>
-                        <button
-                          className={`icon-btn ${isPinned('radio', station.id) ? 'liked' : ''}`}
-                          onClick={(e) => {
-                            e.stopPropagation();
-                            togglePinItem('radio', station.id, station.title);
-                          }}
-                          aria-label={isPinned('radio', station.id) ? 'Desfijar de Biblioteca' : 'Fijar en Biblioteca'}
-                        >
-                          {isPinned('radio', station.id) ? (
-                            <PinOff size={16} />
-                          ) : (
-                            <Pin size={16} />
-                          )}
-                        </button>
-                        <button
-                          className={`icon-btn ${isLiked(station.id) ? 'liked' : ''}`}
-                          onClick={(e) => {
-                            e.stopPropagation();
-                            toggleLike(station);
-                          }}
-                          aria-label={isLiked(station.id) ? 'Quitar de favoritas' : 'Agregar a favoritas'}
-                        >
-                          <Heart
-                            size={17}
-                            fill={isLiked(station.id) ? 'currentColor' : 'none'}
-                          />
-                        </button>
+                        <div style={{ display: 'flex', alignItems: 'center', gap: 2, flexShrink: 0 }}>
+                          <button
+                            className={`icon-btn ${isPinned('radio', station.id) ? 'liked' : ''}`}
+                            style={{ padding: 5 }}
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              togglePinItem('radio', station.id, station.title);
+                            }}
+                            aria-label={isPinned('radio', station.id) ? 'Desfijar de Biblioteca' : 'Fijar en Biblioteca'}
+                          >
+                            {isPinned('radio', station.id) ? (
+                              <PinOff size={16} />
+                            ) : (
+                              <Pin size={16} />
+                            )}
+                          </button>
+                          <button
+                            className={`icon-btn ${isLiked(station.id) ? 'liked' : ''}`}
+                            style={{ padding: 5 }}
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              toggleLike(station);
+                            }}
+                            aria-label={isLiked(station.id) ? 'Quitar de favoritas' : 'Agregar a favoritas'}
+                          >
+                            <Heart
+                              size={17}
+                              fill={isLiked(station.id) ? 'currentColor' : 'none'}
+                            />
+                          </button>
+                        </div>
                       </div>
                     );
                   })}
