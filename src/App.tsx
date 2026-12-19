@@ -641,6 +641,7 @@ export default function App() {
   const [selectedAlbum, setSelectedAlbum] = useState<string | null>(null);
   const [selectedPlaylistId, setSelectedPlaylistId] = useState<string | null>(null);
   const [playlistFilter, setPlaylistFilter] = useState('');
+  const [playlistTrackFilter, setPlaylistTrackFilter] = useState('');
   const [editingPlaylist, setEditingPlaylist] = useState(false);
   const [reorderingPlaylists, setReorderingPlaylists] = useState(false);
   const [playlistsMenuOpen, setPlaylistsMenuOpen] = useState(false);
@@ -703,6 +704,10 @@ export default function App() {
   const [slowBuffer, setSlowBuffer] = useState(false);
   const [playerNotice, setPlayerNotice] = useState<string | null>(null);
   const [fullPlayerOpen, setFullPlayerOpen] = useState(false);
+  const [fullPlayerDragY, setFullPlayerDragY] = useState(0);
+  const [isOffline, setIsOffline] = useState(() =>
+    typeof navigator !== 'undefined' ? !navigator.onLine : false
+  );
   const [queueOpen, setQueueOpen] = useState(false);
   const [shuffleOn, setShuffleOn] = useState(false);
   const [repeatMode, setRepeatMode] = useState<'off' | 'all' | 'one'>('all');
@@ -724,6 +729,8 @@ export default function App() {
   const warmedNextKeyRef = useRef<string | null>(null);
   const noticeTimerRef = useRef<number | null>(null);
   const skipSearchDebounceRef = useRef<boolean>(false);
+  const searchReqIdRef = useRef<number>(0);
+  const fullPlayerTouchStartYRef = useRef<number | null>(null);
   const shuffleRef = useRef<boolean>(false);
   shuffleRef.current = shuffleOn;
   const repeatModeRef = useRef<'off' | 'all' | 'one'>('all');
@@ -741,6 +748,20 @@ export default function App() {
     activeDeckRef.current === 'A' ? deckARef.current : deckBRef.current;
   const getStandbyAudio = () =>
     activeDeckRef.current === 'A' ? deckBRef.current : deckARef.current;
+
+  const handleArtError = (e: React.SyntheticEvent<HTMLImageElement>) => {
+    const img = e.currentTarget;
+    if (img.dataset.fallbackApplied) return;
+    img.dataset.fallbackApplied = '1';
+    img.src = './icon.svg';
+  };
+
+  const pushRecent = (track: Track) => {
+    if (track.streamUrl) return;
+    setRecent((prev) =>
+      [track, ...prev.filter((t) => t.id !== track.id)].slice(0, 15)
+    );
+  };
 
   const showNotice = (msg: string, ms = 4000) => {
     if (noticeTimerRef.current !== null) {
@@ -793,6 +814,17 @@ export default function App() {
       }),
     }).catch(() => {});
   }, [selectedPlaylistId]);
+
+  useEffect(() => {
+    const onOnline = () => setIsOffline(false);
+    const onOffline = () => setIsOffline(true);
+    window.addEventListener('online', onOnline);
+    window.addEventListener('offline', onOffline);
+    return () => {
+      window.removeEventListener('online', onOnline);
+      window.removeEventListener('offline', onOffline);
+    };
+  }, []);
 
   useEffect(() => {
     if (AUTH_REQUIRED) return;
@@ -1128,9 +1160,7 @@ export default function App() {
 
     setCurrentIndex(nextIdx);
     setPlayNonce((n) => n + 1);
-    setRecent((prev) =>
-      [nextTrack, ...prev.filter((t) => t.id !== nextTrack.id)].slice(0, 15)
-    );
+    pushRecent(nextTrack);
   };
 
   const jumpToQueueIndex = (targetIdx: number) => {
@@ -1162,9 +1192,7 @@ export default function App() {
     setCurrentIndex(targetIdx);
     setPlayNonce((n) => n + 1);
     setQueueOpen(false);
-    setRecent((prev) =>
-      [nextTrack, ...prev.filter((t) => t.id !== nextTrack.id)].slice(0, 15)
-    );
+    pushRecent(nextTrack);
   };
 
   const startCrossfadeToNext = () => {
@@ -1218,9 +1246,7 @@ export default function App() {
         expectedStreamUrlRef.current = nextUrl;
         alreadyPlayingIdRef.current = `${nextTrack.id}:${nextIdx}`;
         setCurrentIndex(nextIdx);
-        setRecent((prev) =>
-          [nextTrack, ...prev.filter((t) => t.id !== nextTrack.id)].slice(0, 15)
-        );
+        pushRecent(nextTrack);
       }
     }, 200);
   };
@@ -1254,9 +1280,7 @@ export default function App() {
     setQueue(list);
     setCurrentIndex(resolvedIdx);
     setPlayNonce((n) => n + 1);
-    setRecent((prev) =>
-      [track, ...prev.filter((t) => t.id !== track.id)].slice(0, 15)
-    );
+    pushRecent(track);
   };
 
   const togglePlay = () => {
@@ -1291,7 +1315,17 @@ export default function App() {
 
   const playNext = () => advanceQueue(1, false);
 
-  const playPrev = () => advanceQueue(-1, false);
+  const playPrev = () => {
+    const { queue: q, currentIndex: idx } = queueStateRef.current;
+    const active = getActiveAudio();
+    const current = q[idx];
+    if (active && current && !current.streamUrl && active.currentTime > 3) {
+      active.currentTime = 0;
+      setCurrentTime(0);
+      return;
+    }
+    advanceQueue(-1, false);
+  };
 
   playPrevRef.current = playPrev;
   playNextRef.current = playNext;
@@ -1307,16 +1341,22 @@ export default function App() {
   };
 
   const runSearch = async (term: string) => {
-    if (!term.trim()) return;
+    const cleaned = term.trim();
+    if (!cleaned) return;
+    const reqId = ++searchReqIdRef.current;
     setSearching(true);
     setSearchError(null);
     try {
-      const results = await searchItunes(term.trim());
+      const results = await searchItunes(cleaned);
+      if (reqId !== searchReqIdRef.current) return;
       setSearchResults(results);
     } catch (err: any) {
+      if (reqId !== searchReqIdRef.current) return;
       setSearchError(err?.message || 'No se pudo conectar');
     } finally {
-      setSearching(false);
+      if (reqId === searchReqIdRef.current) {
+        setSearching(false);
+      }
     }
   };
 
@@ -1783,7 +1823,7 @@ export default function App() {
                   onClick={() => playTrack(track, featuredTracks)}
                 >
                   <div className="card-editorial-art-wrap">
-                    <img src={track.artwork} alt={track.title} />
+                    <img src={track.artwork} alt={track.title} onError={handleArtError} />
                     <span className="card-editorial-badge">MusiChris</span>
                   </div>
                   <div className="card-editorial-meta">
@@ -1810,7 +1850,7 @@ export default function App() {
                     className="card-square"
                     onClick={() => playTrack(track, recent)}
                   >
-                    <img src={track.artwork} alt={track.title} />
+                    <img src={track.artwork} alt={track.title} onError={handleArtError} />
                     <p className="card-title">{track.title}</p>
                     <p className="card-subtitle">{track.artist}</p>
                   </div>
@@ -1863,7 +1903,7 @@ export default function App() {
                     className="card-square"
                     onClick={() => playTrack(track, homeTracks)}
                   >
-                    <img src={track.artwork} alt={track.title} />
+                    <img src={track.artwork} alt={track.title} onError={handleArtError} />
                     <p className="card-title">{track.title}</p>
                     <p className="card-subtitle">{track.artist}</p>
                   </div>
@@ -1972,8 +2012,7 @@ export default function App() {
                           width: '100%',
                           height: '100%',
                           objectFit: 'cover',
-                        }}
-                      />
+                        }} onError={handleArtError} />
                     ) : (
                       <Radio size={68} color="#ffffff" />
                     )}
@@ -2050,8 +2089,7 @@ export default function App() {
                         <img
                           className="track-art"
                           src={station.artwork}
-                          alt={station.title}
-                        />
+                          alt={station.title} onError={handleArtError} />
                         <div className="track-info">
                           <div
                             className={`track-title ${active ? 'active' : ''}`}
@@ -2240,7 +2278,7 @@ export default function App() {
                         className="recent-grid-card"
                         onClick={() => playTrack(track, recent)}
                       >
-                        <img src={track.artwork} alt={track.title} />
+                        <img src={track.artwork} alt={track.title} onError={handleArtError} />
                         <p className="card-title">{track.title}</p>
                         <p className="card-subtitle">{track.artist}</p>
                       </div>
@@ -2285,6 +2323,7 @@ export default function App() {
                   onClick={() => {
                     if (selectedPlaylistId) {
                       setSelectedPlaylistId(null);
+                      setPlaylistTrackFilter('');
                       setEditingPlaylist(false);
                       setPlaylistMenuOpen(false);
                     } else if (selectedArtist) {
@@ -2377,14 +2416,14 @@ export default function App() {
                   if (covers.length < 4) {
                     return (
                       <div className={cls} style={{ display: 'block' }}>
-                        <img src={covers[0].artwork} alt="" />
+                        <img src={covers[0].artwork} alt="" onError={handleArtError} />
                       </div>
                     );
                   }
                   return (
                     <div className={cls}>
                       {covers.map((t, i) => (
-                        <img key={`${t.id}-${i}`} src={t.artwork} alt="" />
+                        <img key={`${t.id}-${i}`} src={t.artwork} alt="" onError={handleArtError} />
                       ))}
                     </div>
                   );
@@ -2436,13 +2475,58 @@ export default function App() {
                         )}
                       </div>
 
+                      {activePlaylist.tracks.length >= 6 && !editingPlaylist && (
+                        <div className="search-box" style={{ margin: '0 0 12px' }}>
+                          <Search size={18} color="#98989f" />
+                          <input
+                            type="text"
+                            placeholder="Buscar en esta playlist"
+                            value={playlistTrackFilter}
+                            onChange={(e) => setPlaylistTrackFilter(e.target.value)}
+                          />
+                          {playlistTrackFilter && (
+                            <button
+                              type="button"
+                              className="icon-btn"
+                              style={{ padding: 2 }}
+                              onClick={() => setPlaylistTrackFilter('')}
+                              aria-label="Limpiar búsqueda"
+                            >
+                              <X size={16} />
+                            </button>
+                          )}
+                        </div>
+                      )}
+
                       {activePlaylist.tracks.length === 0 ? (
                         <p style={{ color: 'var(--text-secondary)', textAlign: 'center' }}>
                           Esta playlist está vacía. Usa el botón + en Buscar para añadir canciones.
                         </p>
-                      ) : (
+                      ) : (() => {
+                        const filteredTracks =
+                          !editingPlaylist && playlistTrackFilter.trim()
+                            ? activePlaylist.tracks.filter(
+                                (t) =>
+                                  t.title
+                                    .toLowerCase()
+                                    .includes(playlistTrackFilter.trim().toLowerCase()) ||
+                                  t.artist
+                                    .toLowerCase()
+                                    .includes(playlistTrackFilter.trim().toLowerCase())
+                              )
+                            : activePlaylist.tracks;
+
+                        if (filteredTracks.length === 0) {
+                          return (
+                            <div className="empty-state">
+                              No se encontraron canciones con "{playlistTrackFilter.trim()}".
+                            </div>
+                          );
+                        }
+
+                        return (
                         <div className="track-list" style={{ margin: '0 -20px' }}>
-                          {activePlaylist.tracks.map((track, idx) => (
+                          {filteredTracks.map((track, idx) => (
                             <div
                               key={`${track.id}-${idx}`}
                               className="track-row"
@@ -2456,6 +2540,7 @@ export default function App() {
                                 className="track-art"
                                 src={track.artwork}
                                 alt={track.title}
+                                onError={handleArtError}
                               />
                               <div className="track-info">
                                 <div
@@ -2521,7 +2606,8 @@ export default function App() {
                             </div>
                           ))}
                         </div>
-                      )}
+                        );
+                      })()}
 
                       {playlistMenuOpen && (
                         <div
@@ -2666,7 +2752,10 @@ export default function App() {
                           key={pl.id}
                           className="playlist-row"
                           onClick={() => {
-                            if (!reorderingPlaylists) setSelectedPlaylistId(pl.id);
+                            if (!reorderingPlaylists) {
+                              setPlaylistTrackFilter('');
+                              setSelectedPlaylistId(pl.id);
+                            }
                           }}
                         >
                           {renderCollage(pl.tracks, 'collage-sm')}
@@ -2766,7 +2855,7 @@ export default function App() {
                               )
                             }
                           >
-                            <img className="track-art" src={track.artwork} alt={track.title} />
+                            <img className="track-art" src={track.artwork} alt={track.title} onError={handleArtError} />
                             <div className="track-info">
                               <div className={`track-title ${currentTrack?.id === track.id ? 'active' : ''}`}>
                                 {track.title}
@@ -2856,7 +2945,7 @@ export default function App() {
                               )
                             }
                           >
-                            <img className="track-art" src={track.artwork} alt={track.title} />
+                            <img className="track-art" src={track.artwork} alt={track.title} onError={handleArtError} />
                             <div className="track-info">
                               <div className={`track-title ${currentTrack?.id === track.id ? 'active' : ''}`}>
                                 {track.title}
@@ -2919,8 +3008,7 @@ export default function App() {
                               <img
                                 src={sample.artwork}
                                 alt={album}
-                                style={{ width: 46, height: 46, borderRadius: 6, objectFit: 'cover' }}
-                              />
+                                style={{ width: 46, height: 46, borderRadius: 6, objectFit: 'cover' }} onError={handleArtError} />
                             )}
                             <div className="track-info">
                               <div className="track-title">{album}</div>
@@ -2959,8 +3047,7 @@ export default function App() {
                           <img
                             className="track-art"
                             src={track.artwork}
-                            alt={track.title}
-                          />
+                            alt={track.title} onError={handleArtError} />
                           <div className="track-info">
                             <div
                               className={`track-title ${
@@ -3022,8 +3109,7 @@ export default function App() {
                         <img
                           className="track-art"
                           src={track.artwork}
-                          alt={track.title}
-                        />
+                          alt={track.title} onError={handleArtError} />
                         <div className="track-info">
                           <div
                             className={`track-title ${
@@ -3090,9 +3176,11 @@ export default function App() {
                 className="icon-btn"
                 style={{ padding: 2 }}
                 onClick={() => {
+                  searchReqIdRef.current += 1;
                   setQuery('');
                   setSearchResults([]);
                   setSearchError(null);
+                  setSearching(false);
                 }}
                 aria-label="Limpiar búsqueda"
               >
@@ -3135,8 +3223,7 @@ export default function App() {
                 <img
                   className="track-art"
                   src={track.artwork}
-                  alt={track.title}
-                />
+                  alt={track.title} onError={handleArtError} />
                 <div className="track-info">
                   <div
                     className={`track-title ${
@@ -3178,6 +3265,28 @@ export default function App() {
         </>
       )}
 
+      {isOffline && (
+        <div
+          role="alert"
+          style={{
+            position: 'fixed',
+            top: 'calc(8px + var(--safe-top))',
+            left: '50%',
+            transform: 'translateX(-50%)',
+            background: 'rgba(255, 69, 58, 0.94)',
+            color: '#ffffff',
+            padding: '6px 14px',
+            borderRadius: 999,
+            fontSize: 12,
+            fontWeight: 600,
+            zIndex: 95,
+            boxShadow: '0 4px 14px rgba(0,0,0,0.4)',
+          }}
+        >
+          Sin conexión a internet
+        </div>
+      )}
+
       {playerNotice && (
         <div
           role="status"
@@ -3213,7 +3322,7 @@ export default function App() {
 
       {currentTrack && !fullPlayerOpen && tab !== 'radio' && (
         <div className="mini-player" onClick={() => setFullPlayerOpen(true)}>
-          <img src={currentTrack.artwork} alt={currentTrack.title} />
+          <img src={currentTrack.artwork} alt={currentTrack.title} onError={handleArtError} />
           <div className="track-info">
             <div className="track-title">{currentTrack.title}</div>
             <div className="track-artist">
@@ -3256,39 +3365,73 @@ export default function App() {
       )}
 
       {currentTrack && fullPlayerOpen && (
-        <div className="full-player">
+        <div
+          className="full-player"
+          style={{
+            transform: fullPlayerDragY > 0 ? `translateY(${fullPlayerDragY}px)` : undefined,
+            transition:
+              fullPlayerTouchStartYRef.current !== null
+                ? 'none'
+                : 'transform 220ms cubic-bezier(0.22, 1, 0.36, 1)',
+          }}
+        >
           <div
             className="full-player-backdrop"
             style={{ backgroundImage: `url(${currentTrack.artwork})` }}
           />
           <div
-            className="full-player-handle"
-            onClick={() => setFullPlayerOpen(false)}
-          />
-          <button
-            className="icon-btn"
-            style={{
-              alignSelf: 'flex-start',
-              color: '#ffffff',
-              marginBottom: 10,
-              padding: '6px 10px 6px 0',
-              gap: 4,
-              fontSize: 15,
+            onTouchStart={(e) => {
+              fullPlayerTouchStartYRef.current = e.touches[0].clientY;
             }}
-            onClick={() => {
-              setQueueOpen(false);
-              setFullPlayerOpen(false);
+            onTouchMove={(e) => {
+              if (fullPlayerTouchStartYRef.current === null) return;
+              const delta = e.touches[0].clientY - fullPlayerTouchStartYRef.current;
+              if (delta > 0) setFullPlayerDragY(delta);
             }}
-            aria-label="Cerrar reproductor"
+            onTouchEnd={() => {
+              const shouldClose = fullPlayerDragY > 90;
+              fullPlayerTouchStartYRef.current = null;
+              setFullPlayerDragY(0);
+              if (shouldClose) {
+                setQueueOpen(false);
+                setFullPlayerOpen(false);
+              }
+            }}
+            style={{ display: 'flex', flexDirection: 'column', flexShrink: 0 }}
           >
-            <ChevronDown size={24} /> Cerrar
-          </button>
+            <div
+              className="full-player-handle"
+              onClick={() => {
+                setQueueOpen(false);
+                setFullPlayerOpen(false);
+              }}
+            />
+            <button
+              className="icon-btn"
+              style={{
+                alignSelf: 'flex-start',
+                color: '#ffffff',
+                marginBottom: 10,
+                padding: '6px 10px 6px 0',
+                gap: 4,
+                fontSize: 15,
+              }}
+              onClick={() => {
+                setQueueOpen(false);
+                setFullPlayerOpen(false);
+              }}
+              aria-label="Cerrar reproductor"
+            >
+              <ChevronDown size={24} /> Cerrar
+            </button>
 
-          <img
-            className={`full-player-art ${isPlaying ? '' : 'paused'}`}
-            src={currentTrack.artwork}
-            alt={currentTrack.title}
-          />
+            <img
+              className={`full-player-art ${isPlaying ? '' : 'paused'}`}
+              src={currentTrack.artwork}
+              alt={currentTrack.title}
+              onError={handleArtError}
+            />
+          </div>
 
           <div
             style={{
@@ -3535,9 +3678,16 @@ export default function App() {
                     zIndex: 1,
                   }}
                 >
-                  <span style={{ fontWeight: 700, fontSize: 16 }}>
-                    A continuación
-                  </span>
+                  <div>
+                    <div style={{ fontWeight: 700, fontSize: 16 }}>
+                      A continuación
+                    </div>
+                    {shuffleOn && !currentTrack.streamUrl && (
+                      <div style={{ fontSize: 12, color: '#ff8a9c', fontWeight: 500, marginTop: 2 }}>
+                        Aleatorio activo · el orden siguiente puede variar
+                      </div>
+                    )}
+                  </div>
                   <button
                     className="icon-btn"
                     onClick={() => setQueueOpen(false)}
@@ -3560,7 +3710,7 @@ export default function App() {
                         style={{ padding: '10px 18px' }}
                         onClick={() => jumpToQueueIndex(targetIdx)}
                       >
-                        <img className="track-art" src={t.artwork} alt={t.title} />
+                        <img className="track-art" src={t.artwork} alt={t.title} onError={handleArtError} />
                         <div className="track-info">
                           <div className="track-title">{t.title}</div>
                           <div className="track-artist">{t.artist}</div>
@@ -3639,8 +3789,7 @@ export default function App() {
               <img
                 src={songMenuTrack.artwork}
                 alt={songMenuTrack.title}
-                style={{ width: 46, height: 46, borderRadius: 8, objectFit: 'cover' }}
-              />
+                style={{ width: 46, height: 46, borderRadius: 8, objectFit: 'cover' }} onError={handleArtError} />
               <div className="track-info">
                 <div className="track-title" style={{ fontWeight: 600 }}>
                   {songMenuTrack.title}
