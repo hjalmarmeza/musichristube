@@ -19,6 +19,8 @@ import {
   Music,
   Pause,
   Pencil,
+  Pin,
+  PinOff,
   Play,
   Plus,
   Radio,
@@ -35,6 +37,7 @@ import {
 import { Playlist, TabId, Track } from './types';
 
 type LibrarySection = 'menu' | 'playlists' | 'favorites' | 'artists' | 'albums' | 'songs';
+type PinnedItem = { kind: 'playlist' | 'radio'; id: string };
 
 const FEATURED_POOLS = [
   'latin pop 2025',
@@ -696,6 +699,14 @@ export default function App() {
       return [];
     }
   });
+  const [pinnedItems, setPinnedItems] = useState<PinnedItem[]>(() => {
+    try {
+      const saved = JSON.parse(localStorage.getItem('mct_pinned_items') || '[]');
+      return Array.isArray(saved) ? saved.slice(0, 6) : [];
+    } catch {
+      return [];
+    }
+  });
 
   const [queue, setQueue] = useState<Track[]>([]);
   const [currentIndex, setCurrentIndex] = useState<number>(-1);
@@ -781,6 +792,30 @@ export default function App() {
       const next = updater(prev);
       try {
         localStorage.setItem('mct_playlists', JSON.stringify(next));
+      } catch {}
+      return next;
+    });
+  };
+
+  const isPinned = (kind: 'playlist' | 'radio', id: string) =>
+    pinnedItems.some((item) => item.kind === kind && item.id === id);
+
+  const togglePinItem = (kind: 'playlist' | 'radio', id: string, label: string) => {
+    setPinnedItems((prev) => {
+      const exists = prev.some((item) => item.kind === kind && item.id === id);
+      let next: PinnedItem[];
+      if (exists) {
+        next = prev.filter((item) => !(item.kind === kind && item.id === id));
+        showNotice(`"${label}" desfijada de Biblioteca`);
+      } else if (prev.length >= 6) {
+        showNotice('Puedes fijar hasta 6 elementos. Desfija uno primero.');
+        return prev;
+      } else {
+        next = [...prev, { kind, id }];
+        showNotice(`"${label}" fijada en Biblioteca`);
+      }
+      try {
+        localStorage.setItem('mct_pinned_items', JSON.stringify(next));
       } catch {}
       return next;
     });
@@ -1530,6 +1565,15 @@ export default function App() {
     if (playlistDialog.mode === 'delete') {
       const { playlistId, name } = playlistDialog;
       updatePlaylists((prev) => prev.filter((p) => p.id !== playlistId));
+      setPinnedItems((prev) => {
+        const next = prev.filter(
+          (item) => !(item.kind === 'playlist' && item.id === playlistId)
+        );
+        try {
+          localStorage.setItem('mct_pinned_items', JSON.stringify(next));
+        } catch {}
+        return next;
+      });
       setSelectedPlaylistId(null);
       setEditingPlaylist(false);
       setPlaylistMenuOpen(false);
@@ -2064,6 +2108,15 @@ export default function App() {
 
                 <div className="playlist-hero">
                   <div
+                    className="hero-ambient-bg"
+                    style={{
+                      backgroundImage: `url(${
+                        activeRadio?.artwork || CHRISTIAN_RADIOS[0].artwork
+                      })`,
+                    }}
+                    aria-hidden="true"
+                  />
+                  <div
                     className="collage-lg"
                     style={{
                       display: 'flex',
@@ -2186,6 +2239,20 @@ export default function App() {
                           EN VIVO
                         </span>
                         <button
+                          className={`icon-btn ${isPinned('radio', station.id) ? 'liked' : ''}`}
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            togglePinItem('radio', station.id, station.title);
+                          }}
+                          aria-label={isPinned('radio', station.id) ? 'Desfijar de Biblioteca' : 'Fijar en Biblioteca'}
+                        >
+                          {isPinned('radio', station.id) ? (
+                            <PinOff size={16} />
+                          ) : (
+                            <Pin size={16} />
+                          )}
+                        </button>
+                        <button
                           className={`icon-btn ${isLiked(station.id) ? 'liked' : ''}`}
                           onClick={(e) => {
                             e.stopPropagation();
@@ -2262,6 +2329,126 @@ export default function App() {
                 <h1 className="page-title">Biblioteca</h1>
                 <BrandBadge />
               </div>
+
+              {(() => {
+                const resolvedPins = pinnedItems
+                  .map((item) => {
+                    if (item.kind === 'playlist') {
+                      const pl = playlists.find((p) => p.id === item.id);
+                      if (!pl) return null;
+                      return { item, playlist: pl, radio: null };
+                    }
+                    const station = CHRISTIAN_RADIOS.find((r) => r.id === item.id);
+                    if (!station) return null;
+                    return { item, playlist: null, radio: station };
+                  })
+                  .filter((x): x is NonNullable<typeof x> => x !== null);
+
+                if (resolvedPins.length === 0) return null;
+                return (
+                  <div className="section" style={{ paddingTop: 0 }}>
+                    <h2 className="section-title" style={{ fontSize: 18, marginBottom: 12 }}>
+                      Fijados ({resolvedPins.length}/6)
+                    </h2>
+                    <div className="pinned-grid">
+                      {resolvedPins.map(({ item, playlist, radio }) => {
+                        const title = playlist ? playlist.name : radio!.title;
+                        const covers = playlist
+                          ? playlist.tracks.slice(0, 4)
+                          : [];
+                        return (
+                          <div
+                            key={`${item.kind}-${item.id}`}
+                            className="pinned-card"
+                            onClick={() => {
+                              if (playlist) {
+                                setPlaylistTrackFilter('');
+                                setLibSection('playlists');
+                                setSelectedPlaylistId(playlist.id);
+                              } else if (radio) {
+                                playTrack(radio, CHRISTIAN_RADIOS, false);
+                              }
+                            }}
+                          >
+                            <div
+                              className="pinned-art"
+                              style={{
+                                display:
+                                  playlist && covers.length === 4 ? 'grid' : 'flex',
+                                gridTemplateColumns:
+                                  playlist && covers.length === 4 ? 'repeat(2, 1fr)' : undefined,
+                                gridTemplateRows:
+                                  playlist && covers.length === 4 ? 'repeat(2, 1fr)' : undefined,
+                                alignItems: 'center',
+                                justifyContent: 'center',
+                              }}
+                            >
+                              {playlist ? (
+                                covers.length === 0 ? (
+                                  <ListMusic size={28} color="#8e8e93" />
+                                ) : covers.length < 4 ? (
+                                  <img
+                                    src={covers[0].artwork}
+                                    alt={title}
+                                    style={{ width: '100%', height: '100%', objectFit: 'cover' }}
+                                    onError={handleArtError}
+                                  />
+                                ) : (
+                                  covers.map((t, i) => (
+                                    <img
+                                      key={`${t.id}-${i}`}
+                                      src={t.artwork}
+                                      alt=""
+                                      style={{ width: '100%', height: '100%', objectFit: 'cover' }}
+                                      onError={handleArtError}
+                                    />
+                                  ))
+                                )
+                              ) : (
+                                <img
+                                  src={radio!.artwork}
+                                  alt={title}
+                                  style={{ width: '100%', height: '100%', objectFit: 'cover' }}
+                                  onError={handleArtError}
+                                />
+                              )}
+                            </div>
+                            <button
+                              type="button"
+                              className="pinned-unpin-btn"
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                togglePinItem(item.kind, item.id, title);
+                              }}
+                              aria-label={`Desfijar ${title}`}
+                            >
+                              <X size={12} />
+                            </button>
+                            <p
+                              className="card-title"
+                              style={{
+                                marginTop: 6,
+                                fontSize: 12,
+                                whiteSpace: 'nowrap',
+                                overflow: 'hidden',
+                                textOverflow: 'ellipsis',
+                              }}
+                            >
+                              {title}
+                            </p>
+                            <p
+                              className="card-subtitle"
+                              style={{ fontSize: 11, color: radio ? '#ff6b81' : 'var(--text-secondary)' }}
+                            >
+                              {radio ? '● En vivo' : `${playlist!.tracks.length} canciones`}
+                            </p>
+                          </div>
+                        );
+                      })}
+                    </div>
+                  </div>
+                );
+              })()}
 
               <div className="library-menu">
                 <div
@@ -2517,6 +2704,15 @@ export default function App() {
                   return (
                     <>
                       <div className="playlist-hero">
+                        {activePlaylist.tracks[0]?.artwork && (
+                          <div
+                            className="hero-ambient-bg"
+                            style={{
+                              backgroundImage: `url(${activePlaylist.tracks[0].artwork})`,
+                            }}
+                            aria-hidden="true"
+                          />
+                        )}
                         {renderCollage(activePlaylist.tracks, 'collage-lg')}
                         <h2 className="section-title" style={{ fontSize: 24, marginBottom: 4 }}>
                           {activePlaylist.name}
@@ -2691,6 +2887,23 @@ export default function App() {
                             className="menu-sheet"
                             onClick={(e) => e.stopPropagation()}
                           >
+                            <button
+                              className="menu-item"
+                              onClick={() => {
+                                setPlaylistMenuOpen(false);
+                                togglePinItem('playlist', activePlaylist.id, activePlaylist.name);
+                              }}
+                            >
+                              {isPinned('playlist', activePlaylist.id) ? (
+                                <>
+                                  <PinOff size={20} /> Desfijar de Biblioteca
+                                </>
+                              ) : (
+                                <>
+                                  <Pin size={20} /> Fijar en Biblioteca
+                                </>
+                              )}
+                            </button>
                             <button
                               className="menu-item"
                               onClick={() => {
@@ -3434,6 +3647,16 @@ export default function App() {
           >
             <SkipForward size={20} />
           </button>
+          {!currentTrack.streamUrl && duration > 0 && (
+            <div className="mini-player-progress" aria-hidden="true">
+              <div
+                className="mini-player-progress-fill"
+                style={{
+                  width: `${Math.min(100, Math.max(0, (currentTime / duration) * 100))}%`,
+                }}
+              />
+            </div>
+          )}
         </div>
       )}
 
