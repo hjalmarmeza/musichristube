@@ -504,7 +504,7 @@ function EntryScreen({
 
   const handleLogoTap = () => {
     setTapped(true);
-    window.setTimeout(() => setTapped(false), 500);
+    window.setTimeout(() => setTapped(false), 620);
   };
 
   return (
@@ -513,66 +513,73 @@ function EntryScreen({
       role="dialog"
       aria-label="Bienvenida a MusiChris"
     >
-      <button
-        type="button"
-        className={`entry-logo-btn ${tapped ? 'is-tapped' : ''}`}
-        onClick={handleLogoTap}
-        aria-label="MusiChris"
-      >
-        <svg
-          xmlns="http://www.w3.org/2000/svg"
-          viewBox="0 0 512 512"
-          style={{ width: '100%', height: '100%', overflow: 'visible' }}
+      <div className={`entry-logo-wrap ${tapped ? 'is-tapped' : ''}`}>
+        <div className="entry-bass-halo" aria-hidden="true" />
+        <button
+          type="button"
+          className={`entry-logo-btn ${tapped ? 'is-tapped' : ''}`}
+          onClick={handleLogoTap}
+          aria-label="MusiChris"
         >
-          <defs>
-            <linearGradient id="entryCrimson" x1="0" y1="0" x2="1" y2="1">
-              <stop offset="0%" stopColor="#ff3b6b" />
-              <stop offset="50%" stopColor="#fa243c" />
-              <stop offset="100%" stopColor="#ff7a59" />
-            </linearGradient>
-            <linearGradient id="entryPearl" x1="0" y1="0" x2="0.8" y2="1">
-              <stop offset="0%" stopColor="#ffffff" />
-              <stop offset="68%" stopColor="#f6e9ed" />
-              <stop offset="100%" stopColor="#ffd0da" />
-            </linearGradient>
-            <linearGradient id="entryFacet" x1="0" y1="0" x2="1" y2="1">
-              <stop offset="0%" stopColor="rgba(255,45,85,0.10)" />
-              <stop offset="100%" stopColor="rgba(255,45,85,0.28)" />
-            </linearGradient>
-          </defs>
+          <svg
+            xmlns="http://www.w3.org/2000/svg"
+            viewBox="0 0 512 512"
+            style={{ width: '100%', height: '100%', overflow: 'visible' }}
+          >
+            <defs>
+              <linearGradient id="entryCrimson" x1="0" y1="0" x2="1" y2="1">
+                <stop offset="0%" stopColor="#ff3b6b" />
+                <stop offset="50%" stopColor="#fa243c" />
+                <stop offset="100%" stopColor="#ff7a59" />
+              </linearGradient>
+              <linearGradient id="entryPearl" x1="0" y1="0" x2="0.8" y2="1">
+                <stop offset="0%" stopColor="#ffffff" />
+                <stop offset="68%" stopColor="#f6e9ed" />
+                <stop offset="100%" stopColor="#ffd0da" />
+              </linearGradient>
+              <linearGradient id="entryFacet" x1="0" y1="0" x2="1" y2="1">
+                <stop offset="0%" stopColor="rgba(255,45,85,0.10)" />
+                <stop offset="100%" stopColor="rgba(255,45,85,0.28)" />
+              </linearGradient>
+            </defs>
 
-          <circle
-            className="prism-glow-ring"
-            cx="256"
-            cy="248"
-            r="204"
-            fill="none"
-            stroke="url(#entryCrimson)"
-            strokeWidth="3.5"
-          />
-          <circle
-            cx="256"
-            cy="248"
-            r="158"
-            fill="none"
-            stroke="rgba(255,255,255,0.12)"
-            strokeWidth="2"
-          />
+            <circle
+              className="prism-glow-ring"
+              cx="256"
+              cy="248"
+              r="204"
+              fill="none"
+              stroke="url(#entryCrimson)"
+              strokeWidth="3.5"
+            />
+            <circle
+              cx="256"
+              cy="248"
+              r="158"
+              fill="none"
+              stroke="rgba(255,255,255,0.12)"
+              strokeWidth="2"
+            />
 
-          <rect className="eq-bar eq-bar-1" x="108" y="214" width="15" height="68" rx="7.5" fill="url(#entryCrimson)" />
-          <rect className="eq-bar eq-bar-2" x="142" y="166" width="15" height="164" rx="7.5" fill="url(#entryCrimson)" />
-          <rect className="eq-bar eq-bar-3" x="355" y="166" width="15" height="164" rx="7.5" fill="url(#entryCrimson)" />
-          <rect className="eq-bar eq-bar-4" x="389" y="214" width="15" height="68" rx="7.5" fill="url(#entryCrimson)" />
+            <rect className="eq-bar eq-bar-1" x="108" y="214" width="15" height="68" rx="7.5" fill="url(#entryCrimson)" />
+            <rect className="eq-bar eq-bar-2" x="142" y="166" width="15" height="164" rx="7.5" fill="url(#entryCrimson)" />
+            <rect className="eq-bar eq-bar-3" x="355" y="166" width="15" height="164" rx="7.5" fill="url(#entryCrimson)" />
+            <rect className="eq-bar eq-bar-4" x="389" y="214" width="15" height="68" rx="7.5" fill="url(#entryCrimson)" />
 
-          <path
-            d="M214 158 C214 141 233 131 248 140 L348 200 C366 211 366 239 348 250 L248 310 C233 319 214 309 214 292 Z"
-            fill="url(#entryPearl)"
-          />
-          <path d="M235 175 L326 225 L235 275 Z" fill="url(#entryFacet)" />
-          <circle cx="218" cy="304" r="26" fill="url(#entryCrimson)" />
-          <circle cx="211" cy="297" r="7.5" fill="rgba(255,255,255,0.48)" />
-        </svg>
-      </button>
+            <g className="prism-group">
+              <path
+                d="M214 158 C214 141 233 131 248 140 L348 200 C366 211 366 239 348 250 L248 310 C233 319 214 309 214 292 Z"
+                fill="url(#entryPearl)"
+              />
+              <path d="M235 175 L326 225 L235 275 Z" fill="url(#entryFacet)" />
+            </g>
+            <g className="gem-group">
+              <circle cx="218" cy="304" r="26" fill="url(#entryCrimson)" />
+              <circle cx="211" cy="297" r="7.5" fill="rgba(255,255,255,0.48)" />
+            </g>
+          </svg>
+        </button>
+      </div>
 
       <h1 className="entry-title">MusiChris</h1>
       <p className="entry-subtitle">Tu universo musical</p>

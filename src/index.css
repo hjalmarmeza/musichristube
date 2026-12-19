@@ -796,8 +796,38 @@ body {
   pointer-events: none;
 }
 
+.entry-logo-wrap {
+  position: relative;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  margin-bottom: 16px;
+}
+
+.entry-bass-halo {
+  position: absolute;
+  width: 142px;
+  height: 142px;
+  border-radius: 9999px;
+  background: radial-gradient(
+    circle,
+    rgba(250, 36, 60, 0.45) 0%,
+    rgba(250, 36, 60, 0.10) 56%,
+    transparent 74%
+  );
+  opacity: 0.2;
+  pointer-events: none;
+  animation: entryBassThump 1.15s cubic-bezier(0.2, 0.8, 0.2, 1) infinite;
+  will-change: transform, opacity;
+}
+
+.entry-logo-wrap.is-tapped .entry-bass-halo {
+  animation: entryBassDrop 560ms cubic-bezier(0.16, 1, 0.3, 1);
+}
+
 .entry-logo-btn {
   position: relative;
+  z-index: 2;
   width: 148px;
   height: 148px;
   padding: 0;
@@ -808,7 +838,6 @@ body {
   transition: transform 240ms cubic-bezier(0.175, 0.885, 0.32, 1.275);
   animation: entryLogoIn 650ms cubic-bezier(0.2, 0.8, 0.2, 1) both;
   will-change: transform;
-  margin-bottom: 16px;
 }
 
 .entry-logo-btn:hover {
@@ -823,23 +852,40 @@ body {
 .entry-logo-btn .eq-bar {
   transform-box: fill-box;
   transform-origin: center center;
-  animation: eqFloat 2.4s ease-in-out infinite;
   will-change: transform, opacity;
 }
 
-.entry-logo-btn .eq-bar-1 { animation-delay: 0ms; }
-.entry-logo-btn .eq-bar-2 { animation-delay: 280ms; }
-.entry-logo-btn .eq-bar-3 { animation-delay: 140ms; }
-.entry-logo-btn .eq-bar-4 { animation-delay: 420ms; }
+.entry-logo-btn .eq-bar-1 { animation: entryVu1 0.92s ease-in-out infinite; }
+.entry-logo-btn .eq-bar-2 { animation: entryVu2 0.78s ease-in-out infinite; }
+.entry-logo-btn .eq-bar-3 { animation: entryVu3 0.84s ease-in-out infinite; }
+.entry-logo-btn .eq-bar-4 { animation: entryVu4 1.02s ease-in-out infinite; }
 
 .entry-logo-btn.is-tapped .eq-bar {
-  animation-duration: 0.65s;
+  animation-duration: 0.36s;
+}
+
+.entry-logo-btn .prism-group {
+  transform-box: fill-box;
+  transform-origin: center center;
+  animation: entryPrismLockIn 520ms cubic-bezier(0.2, 1.35, 0.35, 1) both;
+  will-change: transform, opacity;
+}
+
+.entry-logo-btn.is-tapped .prism-group {
+  animation: entryBeatHit 460ms cubic-bezier(0.18, 1.4, 0.32, 1);
+}
+
+.entry-logo-btn .gem-group {
+  transform-box: fill-box;
+  transform-origin: center center;
+  animation: entryGemBeat 1.15s ease-in-out infinite;
+  will-change: transform;
 }
 
 .entry-logo-btn .prism-glow-ring {
   transform-box: fill-box;
   transform-origin: center center;
-  animation: ringPulse 3.6s ease-in-out infinite;
+  animation: entryRingThump 1.15s ease-in-out infinite;
   will-change: transform, opacity;
 }
 
@@ -938,6 +984,66 @@ body {
   to { opacity: 1; transform: translateY(0); }
 }
 
+@keyframes entryVu1 {
+  0%, 100% { transform: scaleY(0.45); }
+  40% { transform: scaleY(1.38); }
+  70% { transform: scaleY(0.75); }
+}
+
+@keyframes entryVu2 {
+  0%, 100% { transform: scaleY(1.12); }
+  35% { transform: scaleY(0.55); }
+  65% { transform: scaleY(1.24); }
+}
+
+@keyframes entryVu3 {
+  0%, 100% { transform: scaleY(0.62); }
+  30% { transform: scaleY(1.26); }
+  75% { transform: scaleY(0.84); }
+}
+
+@keyframes entryVu4 {
+  0%, 100% { transform: scaleY(1.32); }
+  45% { transform: scaleY(0.48); }
+  80% { transform: scaleY(1.05); }
+}
+
+@keyframes entryBassThump {
+  0%, 100% { opacity: 0.2; transform: scale(0.9); }
+  25% { opacity: 0.72; transform: scale(1.16); }
+  60% { opacity: 0.26; transform: scale(0.96); }
+}
+
+@keyframes entryBassDrop {
+  0% { opacity: 0.95; transform: scale(0.78); }
+  100% { opacity: 0; transform: scale(1.65); }
+}
+
+@keyframes entryRingThump {
+  0%, 100% { transform: scale(0.96); opacity: 0.26; }
+  25% { transform: scale(1.06); opacity: 0.62; }
+  60% { transform: scale(0.99); opacity: 0.34; }
+}
+
+@keyframes entryGemBeat {
+  0%, 100% { transform: scale(1); }
+  25% { transform: scale(1.16); }
+  55% { transform: scale(0.96); }
+}
+
+@keyframes entryPrismLockIn {
+  0% { opacity: 0; transform: scale(0.78); }
+  70% { opacity: 1; transform: scale(1.07); }
+  100% { opacity: 1; transform: scale(1); }
+}
+
+@keyframes entryBeatHit {
+  0% { transform: scale(1); }
+  25% { transform: scale(1.15); }
+  55% { transform: scale(0.92); }
+  100% { transform: scale(1); }
+}
+
 @keyframes eqFloat {
   0%, 100% { transform: scaleY(0.84); opacity: 0.72; }
   50% { transform: scaleY(1.12); opacity: 0.98; }
@@ -970,8 +1076,11 @@ body {
 
 @media (prefers-reduced-motion: reduce) {
   .entry-screen,
+  .entry-bass-halo,
   .entry-logo-btn,
   .entry-logo-btn .eq-bar,
+  .entry-logo-btn .prism-group,
+  .entry-logo-btn .gem-group,
   .entry-logo-btn .prism-glow-ring,
   .entry-title,
   .entry-subtitle,
