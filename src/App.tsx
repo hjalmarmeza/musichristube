@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import {
   ArrowDown,
   ArrowUp,
+  Check,
   ChevronDown,
   ChevronLeft,
   ChevronRight,
@@ -742,6 +743,7 @@ export default function App() {
   queueStateRef.current = { queue, currentIndex };
   const playPrevRef = useRef<() => void>(() => {});
   const playNextRef = useRef<() => void>(() => {});
+  const togglePlayRef = useRef<() => void>(() => {});
   const currentTrack = currentIndex >= 0 ? queue[currentIndex] : null;
 
   const getActiveAudio = () =>
@@ -825,6 +827,54 @@ export default function App() {
       window.removeEventListener('offline', onOffline);
     };
   }, []);
+
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        if (playlistDialog) {
+          setPlaylistDialog(null);
+        } else if (songMenuTrack) {
+          setSongMenuTrack(null);
+        } else if (queueOpen) {
+          setQueueOpen(false);
+        } else if (playlistMenuOpen) {
+          setPlaylistMenuOpen(false);
+        } else if (playlistsMenuOpen) {
+          setPlaylistsMenuOpen(false);
+        } else if (fullPlayerOpen) {
+          setFullPlayerOpen(false);
+        }
+        return;
+      }
+
+      if (e.code === 'Space' && !e.metaKey && !e.ctrlKey && !e.altKey) {
+        const target = e.target as HTMLElement | null;
+        const tag = target?.tagName?.toLowerCase();
+        if (
+          tag === 'input' ||
+          tag === 'textarea' ||
+          tag === 'select' ||
+          tag === 'button' ||
+          target?.isContentEditable
+        ) {
+          return;
+        }
+        if (queueStateRef.current.currentIndex >= 0) {
+          e.preventDefault();
+          togglePlayRef.current();
+        }
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [
+    playlistDialog,
+    songMenuTrack,
+    queueOpen,
+    playlistMenuOpen,
+    playlistsMenuOpen,
+    fullPlayerOpen,
+  ]);
 
   useEffect(() => {
     if (AUTH_REQUIRED) return;
@@ -1329,6 +1379,7 @@ export default function App() {
 
   playPrevRef.current = playPrev;
   playNextRef.current = playNext;
+  togglePlayRef.current = togglePlay;
 
   const isLiked = (id: string) => favorites.some((t) => t.id === id);
 
@@ -1694,6 +1745,24 @@ export default function App() {
             // Only pre-warm next track after user actually listens past 40s (avoids downloading skipped trials)
             const { queue: q, currentIndex: idx } = queueStateRef.current;
             const curTrack = idx >= 0 ? q[idx] : null;
+            if (
+              curTrack &&
+              !curTrack.streamUrl &&
+              'mediaSession' in navigator &&
+              typeof navigator.mediaSession.setPositionState === 'function' &&
+              Number.isFinite(dur) &&
+              dur > 0 &&
+              cur >= 0 &&
+              cur <= dur
+            ) {
+              try {
+                navigator.mediaSession.setPositionState({
+                  duration: dur,
+                  playbackRate: e.currentTarget.playbackRate || 1,
+                  position: cur,
+                });
+              } catch {}
+            }
             const curKey = curTrack ? `${curTrack.id}:${idx}` : '';
             if (
               q.length > 1 &&
@@ -2062,7 +2131,11 @@ export default function App() {
                 </div>
 
                 <div className="track-list" style={{ margin: '0 -20px' }}>
-                  {filteredRadios.map((station) => {
+                  {filteredRadios.length === 0 ? (
+                    <div className="empty-state">
+                      No se encontraron emisoras para "{radioFilter.trim()}".
+                    </div>
+                  ) : filteredRadios.map((station) => {
                     const num =
                       CHRISTIAN_RADIOS.findIndex((r) => r.id === station.id) + 1;
                     const active = currentTrack?.id === station.id;
@@ -3899,19 +3972,29 @@ export default function App() {
                 >
                   Elige una playlist
                 </div>
-                {playlists.map((pl) => (
-                  <button
-                    key={pl.id}
-                    className="menu-item"
-                    onClick={() => addTrackToPlaylistById(pl.id, songMenuTrack)}
-                  >
-                    <ListMusic size={18} />
-                    <span style={{ flex: 1 }}>{pl.name}</span>
-                    <span style={{ fontSize: 13, color: 'var(--text-secondary)' }}>
-                      {pl.tracks.length}
-                    </span>
-                  </button>
-                ))}
+                {playlists.map((pl) => {
+                  const alreadyAdded = pl.tracks.some((t) => t.id === songMenuTrack.id);
+                  return (
+                    <button
+                      key={pl.id}
+                      className="menu-item"
+                      onClick={() => addTrackToPlaylistById(pl.id, songMenuTrack)}
+                    >
+                      <ListMusic size={18} />
+                      <span style={{ flex: 1 }}>{pl.name}</span>
+                      {alreadyAdded && (
+                        <Check
+                          size={17}
+                          color="#fa243c"
+                          aria-label="Ya añadida"
+                        />
+                      )}
+                      <span style={{ fontSize: 13, color: 'var(--text-secondary)' }}>
+                        {pl.tracks.length}
+                      </span>
+                    </button>
+                  );
+                })}
                 <button
                   className="menu-item"
                   style={{ color: '#fa243c', borderBottom: 'none' }}
