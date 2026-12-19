@@ -21,18 +21,24 @@ html,
 body {
   margin: 0;
   padding: 0;
+  width: 100%;
+  max-width: 100%;
+  overflow-x: clip;
   background-color: var(--bg);
   color: var(--text);
   font-family: -apple-system, BlinkMacSystemFont, 'SF Pro Display', 'SF Pro Text',
     'Helvetica Neue', sans-serif;
   -webkit-font-smoothing: antialiased;
   overscroll-behavior-y: none;
+  overscroll-behavior-x: none;
 }
 
 .app-shell {
+  width: 100%;
   min-height: 100dvh;
   max-width: 480px;
   margin: 0 auto;
+  overflow-x: clip;
   background: var(--bg);
   position: relative;
   padding-top: calc(10px + var(--safe-top));
@@ -625,7 +631,7 @@ body {
 
 .hero-ambient-bg {
   position: absolute;
-  inset: -64px -24px -18px;
+  inset: -64px -8px -18px;
   background-size: cover;
   background-position: center;
   filter: blur(56px) saturate(1.75) brightness(0.45);

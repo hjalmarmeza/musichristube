@@ -720,6 +720,7 @@ export default function App() {
   const [isOffline, setIsOffline] = useState(() =>
     typeof navigator !== 'undefined' ? !navigator.onLine : false
   );
+  const [updateAvailable, setUpdateAvailable] = useState(false);
   const [queueOpen, setQueueOpen] = useState(false);
   const [shuffleOn, setShuffleOn] = useState(false);
   const [repeatMode, setRepeatMode] = useState<'off' | 'all' | 'one'>('all');
@@ -860,6 +861,38 @@ export default function App() {
     return () => {
       window.removeEventListener('online', onOnline);
       window.removeEventListener('offline', onOffline);
+    };
+  }, []);
+
+  useEffect(() => {
+    if (window.location.hostname === 'localhost' || window.location.hostname === '127.0.0.1') {
+      return;
+    }
+    const getCurrentBundle = () => {
+      const el = document.querySelector<HTMLScriptElement>('script[type="module"][src*="/assets/index-"]');
+      return el?.getAttribute('src')?.match(/index-[^"']+\.js/)?.[0] || null;
+    };
+    const checkForUpdate = () => {
+      const current = getCurrentBundle();
+      if (!current) return;
+      fetch(`./index.html?t=${Date.now()}`, { cache: 'no-store' })
+        .then((r) => (r.ok ? r.text() : ''))
+        .then((html) => {
+          const latest = html.match(/index-[^"']+\.js/)?.[0] || null;
+          if (latest && latest !== current) {
+            setUpdateAvailable(true);
+          }
+        })
+        .catch(() => {});
+    };
+    const onVis = () => {
+      if (!document.hidden) checkForUpdate();
+    };
+    const initialTimer = window.setTimeout(checkForUpdate, 3500);
+    document.addEventListener('visibilitychange', onVis);
+    return () => {
+      clearTimeout(initialTimer);
+      document.removeEventListener('visibilitychange', onVis);
     };
   }, []);
 
@@ -3547,6 +3580,32 @@ export default function App() {
             ))}
           </div>
         </>
+      )}
+
+      {updateAvailable && !isOffline && (
+        <button
+          type="button"
+          onClick={() => window.location.reload()}
+          style={{
+            position: 'fixed',
+            top: 'calc(10px + var(--safe-top))',
+            left: '50%',
+            transform: 'translateX(-50%)',
+            background: '#fa243c',
+            color: '#ffffff',
+            border: 'none',
+            padding: '8px 14px',
+            borderRadius: 999,
+            fontSize: 12,
+            fontWeight: 700,
+            zIndex: 96,
+            boxShadow: '0 6px 20px rgba(250, 36, 60, 0.45)',
+            cursor: 'pointer',
+            whiteSpace: 'nowrap',
+          }}
+        >
+          Nueva versión lista · Toca para actualizar
+        </button>
       )}
 
       {isOffline && (
