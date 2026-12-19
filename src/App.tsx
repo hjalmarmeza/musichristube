@@ -28,10 +28,11 @@ import {
   SkipForward,
   Star,
   Trash2,
+  X,
 } from 'lucide-react';
 import { Playlist, TabId, Track } from './types';
 
-type LibrarySection = 'menu' | 'playlists' | 'artists' | 'albums' | 'songs';
+type LibrarySection = 'menu' | 'playlists' | 'favorites' | 'artists' | 'albums' | 'songs';
 
 const FEATURED_POOLS = [
   'latin pop 2025',
@@ -688,6 +689,7 @@ export default function App() {
   const [playNonce, setPlayNonce] = useState(0);
   const [isPlaying, setIsPlaying] = useState(false);
   const [isBuffering, setIsBuffering] = useState(false);
+  const [slowBuffer, setSlowBuffer] = useState(false);
   const [playerNotice, setPlayerNotice] = useState<string | null>(null);
   const [fullPlayerOpen, setFullPlayerOpen] = useState(false);
   const [currentTime, setCurrentTime] = useState(0);
@@ -976,6 +978,25 @@ export default function App() {
           : 'paused';
     }
   }, [isPlaying, isBuffering]);
+
+  useEffect(() => {
+    if (!isBuffering || !currentTrack || currentTrack.streamUrl) {
+      setSlowBuffer(false);
+      return;
+    }
+    const timer = window.setTimeout(() => setSlowBuffer(true), 2500);
+    return () => clearTimeout(timer);
+  }, [isBuffering, currentTrack?.id, currentTrack?.streamUrl]);
+
+  useEffect(() => {
+    if (tab !== 'radio') return;
+    clearCrossfade();
+    autoAdvanceRef.current = false;
+    deckARef.current?.pause();
+    deckBRef.current?.pause();
+    setIsPlaying(false);
+    setIsBuffering(false);
+  }, [tab]);
 
   const canRunCrossfade = () => {
     if (typeof document !== 'undefined' && document.hidden) return false;
@@ -1551,10 +1572,16 @@ export default function App() {
             const src = e.currentTarget.currentSrc || e.currentTarget.src || '';
             if (!src || src.startsWith('data:')) return;
 
-            const { queue: q } = queueStateRef.current;
+            const { queue: q, currentIndex: idx } = queueStateRef.current;
+            const isLiveRadio = Boolean(q[idx]?.streamUrl);
             if (q.length > 1 && consecutiveErrorsRef.current < 5) {
               consecutiveErrorsRef.current += 1;
-              showNotice('Canción no disponible, pasando a la siguiente...', 3000);
+              showNotice(
+                isLiveRadio
+                  ? 'Emisora no disponible, probando la siguiente...'
+                  : 'Canción no disponible, pasando a la siguiente...',
+                3000
+              );
               advanceQueue(1, true);
               return;
             }
@@ -1563,7 +1590,9 @@ export default function App() {
             setIsBuffering(false);
             setIsPlaying(false);
             showNotice(
-              'Canción no guardada aún. Enciende "mct" en tu Android para añadirla.',
+              isLiveRadio
+                ? 'Emisora no disponible en este momento.'
+                : 'Canción no guardada aún. Enciende "mct" en tu Android para añadirla.',
               4500
             );
           }}
@@ -1787,6 +1816,17 @@ export default function App() {
                     value={radioFilter}
                     onChange={(e) => setRadioFilter(e.target.value)}
                   />
+                  {radioFilter && (
+                    <button
+                      type="button"
+                      className="icon-btn"
+                      style={{ padding: 2 }}
+                      onClick={() => setRadioFilter('')}
+                      aria-label="Limpiar búsqueda"
+                    >
+                      <X size={16} />
+                    </button>
+                  )}
                 </div>
 
                 <div className="track-list" style={{ margin: '0 -20px' }}>
@@ -1918,6 +1958,26 @@ export default function App() {
                     <span>Playlists</span>
                   </div>
                   <ChevronRight size={18} color="#636366" />
+                </div>
+
+                <div
+                  className="library-menu-row"
+                  onClick={() => setLibSection('favorites')}
+                >
+                  <div className="library-menu-left">
+                    <span className="library-menu-icon">
+                      <Heart size={22} />
+                    </span>
+                    <span>Favoritas</span>
+                  </div>
+                  <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+                    {favorites.length > 0 && (
+                      <span style={{ color: 'var(--text-secondary)', fontSize: 14 }}>
+                        {favorites.length}
+                      </span>
+                    )}
+                    <ChevronRight size={18} color="#636366" />
+                  </div>
                 </div>
 
                 <div
@@ -2311,6 +2371,17 @@ export default function App() {
                           value={playlistFilter}
                           onChange={(e) => setPlaylistFilter(e.target.value)}
                         />
+                        {playlistFilter && (
+                          <button
+                            type="button"
+                            className="icon-btn"
+                            style={{ padding: 2 }}
+                            onClick={() => setPlaylistFilter('')}
+                            aria-label="Limpiar búsqueda"
+                          >
+                            <X size={16} />
+                          </button>
+                        )}
                       </div>
                     )}
                     {playlists.length === 0 ? (
@@ -2571,6 +2642,74 @@ export default function App() {
                 )
               )}
 
+              {libSection === 'favorites' && (
+                <>
+                  <h2 className="section-title">Favoritas ({favorites.length})</h2>
+                  {favorites.length === 0 ? (
+                    <div className="empty-state">
+                      Aún no tienes canciones favoritas. Toca el corazón en cualquier canción para guardarla aquí.
+                    </div>
+                  ) : (
+                    <div className="track-list" style={{ margin: '0 -20px' }}>
+                      {favorites.map((track) => (
+                        <div
+                          key={track.id}
+                          className="track-row"
+                          onClick={() =>
+                            playTrack(
+                              track,
+                              favorites,
+                              playlists.some((p) => p.tracks.some((pt) => pt.id === track.id))
+                            )
+                          }
+                        >
+                          <img
+                            className="track-art"
+                            src={track.artwork}
+                            alt={track.title}
+                          />
+                          <div className="track-info">
+                            <div
+                              className={`track-title ${
+                                currentTrack?.id === track.id ? 'active' : ''
+                              }`}
+                            >
+                              {track.title}
+                            </div>
+                            <div className="track-artist">{track.artist}</div>
+                          </div>
+                          {!track.streamUrl && (
+                            <button
+                              className="icon-btn"
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                addTrackToPlaylist(track);
+                              }}
+                              aria-label="Añadir a playlist"
+                            >
+                              <Plus size={18} />
+                            </button>
+                          )}
+                          <button
+                            className={`icon-btn ${isLiked(track.id) ? 'liked' : ''}`}
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              toggleLike(track);
+                            }}
+                            aria-label="Quitar de favoritas"
+                          >
+                            <Heart
+                              size={18}
+                              fill={isLiked(track.id) ? 'currentColor' : 'none'}
+                            />
+                          </button>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                </>
+              )}
+
               {libSection === 'songs' && (
                 <>
                   <h2 className="section-title">Canciones ({allSavedSongs.length})</h2>
@@ -2627,6 +2766,21 @@ export default function App() {
               value={query}
               onChange={(e) => setQuery(e.target.value)}
             />
+            {query && (
+              <button
+                type="button"
+                className="icon-btn"
+                style={{ padding: 2 }}
+                onClick={() => {
+                  setQuery('');
+                  setSearchResults([]);
+                  setSearchError(null);
+                }}
+                aria-label="Limpiar búsqueda"
+              >
+                <X size={16} />
+              </button>
+            )}
             {query.trim() && (
               <button
                 type="submit"
@@ -2647,7 +2801,9 @@ export default function App() {
 
           {!searching && !searchError && searchResults.length === 0 && (
             <div className="empty-state">
-              Busca cualquier canción o artista para empezar a escuchar.
+              {query.trim()
+                ? `No se encontraron resultados para "${query.trim()}".`
+                : 'Busca cualquier canción o artista para empezar a escuchar.'}
             </div>
           )}
 
@@ -2732,7 +2888,13 @@ export default function App() {
           <img src={currentTrack.artwork} alt={currentTrack.title} />
           <div className="track-info">
             <div className="track-title">{currentTrack.title}</div>
-            <div className="track-artist">{currentTrack.artist}</div>
+            <div className="track-artist">
+              {currentTrack.streamUrl && isBuffering
+                ? 'Conectando...'
+                : slowBuffer
+                  ? 'Preparando audio...'
+                  : currentTrack.artist}
+            </div>
           </div>
           <button
             className="icon-btn"
@@ -2809,18 +2971,24 @@ export default function App() {
                 {currentTrack.title}
               </div>
               <div style={{ fontSize: 16, color: 'rgba(255,255,255,0.7)' }}>
-                {currentTrack.artist}
+                {currentTrack.streamUrl && isBuffering
+                  ? 'Conectando...'
+                  : slowBuffer
+                    ? 'Preparando audio...'
+                    : currentTrack.artist}
               </div>
             </div>
             <div style={{ display: 'flex', alignItems: 'center', gap: 4 }}>
-              <button
-                className="icon-btn"
-                style={{ color: '#ffffff' }}
-                onClick={() => addTrackToPlaylist(currentTrack)}
-                aria-label="Añadir a playlist"
-              >
-                <Plus size={24} />
-              </button>
+              {!currentTrack.streamUrl && (
+                <button
+                  className="icon-btn"
+                  style={{ color: '#ffffff' }}
+                  onClick={() => addTrackToPlaylist(currentTrack)}
+                  aria-label="Añadir a playlist"
+                >
+                  <Plus size={24} />
+                </button>
+              )}
               <button
                 className={`icon-btn ${isLiked(currentTrack.id) ? 'liked' : ''}`}
                 onClick={() => toggleLike(currentTrack)}
@@ -2833,48 +3001,82 @@ export default function App() {
             </div>
           </div>
 
-          <input
-            type="range"
-            className="progress-bar"
-            min={0}
-            max={duration || 30}
-            value={isScrubbing ? scrubTime : currentTime}
-            onPointerDown={() => {
-              setIsScrubbing(true);
-              setScrubTime(currentTime);
-            }}
-            onChange={(e) => {
-              const t = Number(e.target.value);
-              setScrubTime(t);
-              if (!isScrubbing) {
-                const a = getActiveAudio();
-                if (a) a.currentTime = t;
-                setCurrentTime(t);
-              }
-            }}
-            onPointerUp={() => {
-              const a = getActiveAudio();
-              if (a) {
-                a.currentTime = scrubTime;
-                if (isPlaying) a.play().catch(() => {});
-              }
-              setCurrentTime(scrubTime);
-              setIsScrubbing(false);
-            }}
-            onTouchEnd={() => {
-              const a = getActiveAudio();
-              if (a) {
-                a.currentTime = scrubTime;
-                if (isPlaying) a.play().catch(() => {});
-              }
-              setCurrentTime(scrubTime);
-              setIsScrubbing(false);
-            }}
-          />
-          <div className="time-row">
-            <span>{formatTime(isScrubbing ? scrubTime : currentTime)}</span>
-            <span>{formatTime(duration)}</span>
-          </div>
+          {currentTrack.streamUrl ? (
+            <div
+              style={{
+                display: 'flex',
+                alignItems: 'center',
+                justifyContent: 'center',
+                gap: 8,
+                margin: '18px 0 8px',
+                padding: '6px 14px',
+                alignSelf: 'center',
+                borderRadius: 999,
+                background: 'rgba(250, 36, 60, 0.18)',
+                border: '1px solid rgba(250, 36, 60, 0.45)',
+                color: '#ff6b81',
+                fontSize: 12,
+                fontWeight: 700,
+                letterSpacing: '0.08em',
+              }}
+            >
+              <span
+                style={{
+                  width: 8,
+                  height: 8,
+                  borderRadius: '50%',
+                  background: '#fa243c',
+                  boxShadow: '0 0 8px rgba(250, 36, 60, 0.9)',
+                }}
+              />
+              EN VIVO
+            </div>
+          ) : (
+            <>
+              <input
+                type="range"
+                className="progress-bar"
+                min={0}
+                max={duration || 30}
+                value={isScrubbing ? scrubTime : currentTime}
+                onPointerDown={() => {
+                  setIsScrubbing(true);
+                  setScrubTime(currentTime);
+                }}
+                onChange={(e) => {
+                  const t = Number(e.target.value);
+                  setScrubTime(t);
+                  if (!isScrubbing) {
+                    const a = getActiveAudio();
+                    if (a) a.currentTime = t;
+                    setCurrentTime(t);
+                  }
+                }}
+                onPointerUp={() => {
+                  const a = getActiveAudio();
+                  if (a) {
+                    a.currentTime = scrubTime;
+                    if (isPlaying) a.play().catch(() => {});
+                  }
+                  setCurrentTime(scrubTime);
+                  setIsScrubbing(false);
+                }}
+                onTouchEnd={() => {
+                  const a = getActiveAudio();
+                  if (a) {
+                    a.currentTime = scrubTime;
+                    if (isPlaying) a.play().catch(() => {});
+                  }
+                  setCurrentTime(scrubTime);
+                  setIsScrubbing(false);
+                }}
+              />
+              <div className="time-row">
+                <span>{formatTime(isScrubbing ? scrubTime : currentTime)}</span>
+                <span>{formatTime(duration)}</span>
+              </div>
+            </>
+          )}
 
           <div className="controls-row">
             <button
