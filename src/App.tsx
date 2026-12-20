@@ -744,6 +744,43 @@ export default function App() {
   const getStandbyAudio = () =>
     activeDeckRef.current === 'A' ? deckBRef.current : deckARef.current;
 
+  const ensurePlaybackAudioSession = () => {
+    try {
+      const nav = navigator as Navigator & { audioSession?: { type: string } };
+      if (nav.audioSession && nav.audioSession.type !== 'playback') {
+        nav.audioSession.type = 'playback';
+      }
+    } catch {}
+  };
+
+  const syncMediaPositionState = (audio: HTMLAudioElement, rateOverride?: number) => {
+    const { queue: q, currentIndex: idx } = queueStateRef.current;
+    const curTrack = idx >= 0 ? q[idx] : null;
+    if (
+      !curTrack ||
+      curTrack.streamUrl ||
+      !('mediaSession' in navigator) ||
+      typeof navigator.mediaSession.setPositionState !== 'function'
+    ) {
+      return;
+    }
+    const dur = audio.duration;
+    const pos = audio.currentTime;
+    if (!Number.isFinite(dur) || dur <= 0 || !Number.isFinite(pos) || pos < 0) return;
+    try {
+      navigator.mediaSession.setPositionState({
+        duration: dur,
+        playbackRate:
+          typeof rateOverride === 'number'
+            ? rateOverride
+            : audio.paused
+              ? 0
+              : audio.playbackRate || 1,
+        position: Math.min(pos, dur),
+      });
+    } catch {}
+  };
+
   const handleArtError = (e: React.SyntheticEvent<HTMLImageElement>) => {
     const img = e.currentTarget;
     if (img.dataset.fallbackApplied) return;
@@ -835,6 +872,7 @@ export default function App() {
   }, [selectedPlaylistId]);
 
   useEffect(() => {
+    ensurePlaybackAudioSession();
     const onOnline = () => setIsOffline(false);
     const onOffline = () => setIsOffline(true);
     window.addEventListener('online', onOnline);
@@ -1123,13 +1161,58 @@ export default function App() {
         artwork: [{ src: currentTrack.artwork, sizes: '512x512', type: 'image/jpeg' }],
       });
       navigator.mediaSession.setActionHandler('play', () => {
+        ensurePlaybackAudioSession();
         const audio = getActiveAudio();
         if (!audio) return;
-        audio.play().then(() => setIsPlaying(true)).catch(() => {});
+        const { queue: q, currentIndex: idx } = queueStateRef.current;
+        const track = idx >= 0 ? q[idx] : null;
+        const resumeAt = Number.isFinite(audio.currentTime) ? audio.currentTime : 0;
+        audio.muted = false;
+        audio.volume = 1;
+        if (
+          track &&
+          (audio.error || !audio.src || audio.src.startsWith('data:') || audio.networkState === 3)
+        ) {
+          const url = buildStreamUrl(track);
+          expectedStreamUrlRef.current = url;
+          audio.src = url;
+          audio.load();
+          if (resumeAt > 0 && !track.streamUrl) {
+            audio.addEventListener(
+              'loadedmetadata',
+              () => {
+                try {
+                  audio.currentTime = resumeAt;
+                } catch {}
+              },
+              { once: true }
+            );
+          }
+        }
+        audio
+          .play()
+          .then(() => {
+            setIsPlaying(true);
+            setIsBuffering(false);
+            if ('mediaSession' in navigator) {
+              navigator.mediaSession.playbackState = 'playing';
+            }
+            syncMediaPositionState(audio, audio.playbackRate || 1);
+          })
+          .catch(() => {
+            setIsBuffering(false);
+          });
       });
       navigator.mediaSession.setActionHandler('pause', () => {
         autoAdvanceRef.current = false;
-        getActiveAudio()?.pause();
+        const audio = getActiveAudio();
+        if (audio) {
+          audio.pause();
+          syncMediaPositionState(audio, 0);
+        }
+        if ('mediaSession' in navigator) {
+          navigator.mediaSession.playbackState = 'paused';
+        }
         setIsPlaying(false);
       });
       navigator.mediaSession.setActionHandler('previoustrack', () => playPrevRef.current());
@@ -1383,6 +1466,7 @@ export default function App() {
     permanent = false,
     playlistId: string | null = null
   ) => {
+    ensurePlaybackAudioSession();
     clearCrossfade();
     consecutiveErrorsRef.current = 0;
     autoAdvanceRef.current = false;
@@ -1421,8 +1505,12 @@ export default function App() {
     if (isPlaying) {
       autoAdvanceRef.current = false;
       audio.pause();
+      syncMediaPositionState(audio, 0);
       setIsPlaying(false);
     } else {
+      ensurePlaybackAudioSession();
+      audio.muted = false;
+      audio.volume = 1;
       if (
         audio.error ||
         !audio.src ||
@@ -1440,6 +1528,7 @@ export default function App() {
         .then(() => {
           setIsPlaying(true);
           setIsBuffering(false);
+          syncMediaPositionState(audio, audio.playbackRate || 1);
         })
         .catch(() => setIsBuffering(false));
     }
@@ -1903,6 +1992,8 @@ export default function App() {
         <audio
           key={slot}
           ref={slot === 'A' ? deckARef : deckBRef}
+          playsInline
+          preload="auto"
           onTimeUpdate={(e) => {
             if (activeDeckRef.current !== slot) return;
             const cur = e.currentTarget.currentTime;
@@ -1912,24 +2003,6 @@ export default function App() {
             // Only pre-warm next track after user actually listens past 40s (avoids downloading skipped trials)
             const { queue: q, currentIndex: idx } = queueStateRef.current;
             const curTrack = idx >= 0 ? q[idx] : null;
-            if (
-              curTrack &&
-              !curTrack.streamUrl &&
-              'mediaSession' in navigator &&
-              typeof navigator.mediaSession.setPositionState === 'function' &&
-              Number.isFinite(dur) &&
-              dur > 0 &&
-              cur >= 0 &&
-              cur <= dur
-            ) {
-              try {
-                navigator.mediaSession.setPositionState({
-                  duration: dur,
-                  playbackRate: e.currentTarget.playbackRate || 1,
-                  position: cur,
-                });
-              } catch {}
-            }
             const curKey = curTrack ? `${curTrack.id}:${idx}` : '';
             if (
               q.length > 1 &&
@@ -1971,6 +2044,31 @@ export default function App() {
           onLoadedMetadata={(e) => {
             if (activeDeckRef.current === slot) {
               setDuration(e.currentTarget.duration);
+              syncMediaPositionState(e.currentTarget);
+            }
+          }}
+          onPlay={(e) => {
+            if (activeDeckRef.current === slot) {
+              e.currentTarget.muted = false;
+              setIsPlaying(true);
+              if ('mediaSession' in navigator) {
+                navigator.mediaSession.playbackState = 'playing';
+              }
+              syncMediaPositionState(e.currentTarget, e.currentTarget.playbackRate || 1);
+            }
+          }}
+          onPause={(e) => {
+            if (activeDeckRef.current === slot && !crossfadingRef.current) {
+              setIsPlaying(false);
+              if ('mediaSession' in navigator && !autoAdvanceRef.current) {
+                navigator.mediaSession.playbackState = 'paused';
+              }
+              syncMediaPositionState(e.currentTarget, 0);
+            }
+          }}
+          onSeeked={(e) => {
+            if (activeDeckRef.current === slot) {
+              syncMediaPositionState(e.currentTarget);
             }
           }}
           onWaiting={() => {
@@ -1979,12 +2077,13 @@ export default function App() {
           onCanPlay={() => {
             if (activeDeckRef.current === slot) setIsBuffering(false);
           }}
-          onPlaying={() => {
+          onPlaying={(e) => {
             if (activeDeckRef.current === slot) {
               consecutiveErrorsRef.current = 0;
               autoAdvanceRef.current = false;
               setIsBuffering(false);
               setIsPlaying(true);
+              syncMediaPositionState(e.currentTarget, e.currentTarget.playbackRate || 1);
             }
           }}
           onEnded={() => {
