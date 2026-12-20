@@ -525,63 +525,43 @@ function EntryScreen({
           onClick={handleLogoTap}
           aria-label="MusiChris"
         >
-          <svg
-            xmlns="http://www.w3.org/2000/svg"
-            viewBox="0 0 512 512"
-            style={{ width: '100%', height: '100%', overflow: 'visible' }}
-          >
-            <defs>
-              <linearGradient id="entryCrimson" x1="0" y1="0" x2="1" y2="1">
-                <stop offset="0%" stopColor="#ff3b6b" />
-                <stop offset="50%" stopColor="#fa243c" />
-                <stop offset="100%" stopColor="#ff7a59" />
-              </linearGradient>
-              <linearGradient id="entryPearl" x1="0" y1="0" x2="0.8" y2="1">
-                <stop offset="0%" stopColor="#ffffff" />
-                <stop offset="68%" stopColor="#f6e9ed" />
-                <stop offset="100%" stopColor="#ffd0da" />
-              </linearGradient>
-              <linearGradient id="entryFacet" x1="0" y1="0" x2="1" y2="1">
-                <stop offset="0%" stopColor="rgba(255,45,85,0.10)" />
-                <stop offset="100%" stopColor="rgba(255,45,85,0.28)" />
-              </linearGradient>
-            </defs>
-
-            <circle
-              className="prism-glow-ring"
-              cx="256"
-              cy="248"
-              r="204"
-              fill="none"
-              stroke="url(#entryCrimson)"
-              strokeWidth="3.5"
-            />
-            <circle
-              cx="256"
-              cy="248"
-              r="158"
-              fill="none"
-              stroke="rgba(255,255,255,0.12)"
-              strokeWidth="2"
-            />
-
-            <rect className="eq-bar eq-bar-1" x="108" y="214" width="15" height="68" rx="7.5" fill="url(#entryCrimson)" />
-            <rect className="eq-bar eq-bar-2" x="142" y="166" width="15" height="164" rx="7.5" fill="url(#entryCrimson)" />
-            <rect className="eq-bar eq-bar-3" x="355" y="166" width="15" height="164" rx="7.5" fill="url(#entryCrimson)" />
-            <rect className="eq-bar eq-bar-4" x="389" y="214" width="15" height="68" rx="7.5" fill="url(#entryCrimson)" />
-
-            <g className="prism-group">
+          <div className="entry-ring-outer" aria-hidden="true" />
+          <div className="entry-ring-inner" aria-hidden="true" />
+          <div className="entry-eq-bar entry-eq-1" aria-hidden="true" />
+          <div className="entry-eq-bar entry-eq-2" aria-hidden="true" />
+          <div className="entry-eq-bar entry-eq-3" aria-hidden="true" />
+          <div className="entry-eq-bar entry-eq-4" aria-hidden="true" />
+          <div className="entry-prism-wrap" aria-hidden="true">
+            <svg
+              xmlns="http://www.w3.org/2000/svg"
+              viewBox="0 0 512 512"
+              style={{ width: '100%', height: '100%', display: 'block' }}
+            >
+              <defs>
+                <linearGradient id="entryCrimson" x1="0" y1="0" x2="1" y2="1">
+                  <stop offset="0%" stopColor="#ff3b6b" />
+                  <stop offset="50%" stopColor="#fa243c" />
+                  <stop offset="100%" stopColor="#ff7a59" />
+                </linearGradient>
+                <linearGradient id="entryPearl" x1="0" y1="0" x2="0.8" y2="1">
+                  <stop offset="0%" stopColor="#ffffff" />
+                  <stop offset="68%" stopColor="#f6e9ed" />
+                  <stop offset="100%" stopColor="#ffd0da" />
+                </linearGradient>
+                <linearGradient id="entryFacet" x1="0" y1="0" x2="1" y2="1">
+                  <stop offset="0%" stopColor="rgba(255,45,85,0.10)" />
+                  <stop offset="100%" stopColor="rgba(255,45,85,0.28)" />
+                </linearGradient>
+              </defs>
               <path
                 d="M214 158 C214 141 233 131 248 140 L348 200 C366 211 366 239 348 250 L248 310 C233 319 214 309 214 292 Z"
                 fill="url(#entryPearl)"
               />
               <path d="M235 175 L326 225 L235 275 Z" fill="url(#entryFacet)" />
-            </g>
-            <g className="gem-group">
               <circle cx="218" cy="304" r="26" fill="url(#entryCrimson)" />
               <circle cx="211" cy="297" r="7.5" fill="rgba(255,255,255,0.48)" />
-            </g>
-          </svg>
+            </svg>
+          </div>
         </button>
       </div>
 
@@ -739,6 +719,7 @@ export default function App() {
   const autoAdvanceRef = useRef<boolean>(false);
   const consecutiveErrorsRef = useRef<number>(0);
   const saveQueueRef = useRef<boolean>(false);
+  const playingPlaylistIdRef = useRef<string | null>(null);
   const warmedNextKeyRef = useRef<string | null>(null);
   const noticeTimerRef = useRef<number | null>(null);
   const skipSearchDebounceRef = useRef<boolean>(false);
@@ -948,10 +929,10 @@ export default function App() {
     if (AUTH_REQUIRED) return;
     const leaveTimer = window.setTimeout(() => {
       setEntryLeaving(true);
-    }, 1750);
+    }, 2200);
     const hideTimer = window.setTimeout(() => {
       setEntryVisible(false);
-    }, 2180);
+    }, 2620);
     return () => {
       clearTimeout(leaveTimer);
       clearTimeout(hideTimer);
@@ -1369,11 +1350,44 @@ export default function App() {
     }, 200);
   };
 
-  const playTrack = (track: Track, list: Track[], permanent = false) => {
+  const stopPlaybackCompletely = () => {
+    clearCrossfade();
+    autoAdvanceRef.current = false;
+    expectedStreamUrlRef.current = null;
+    alreadyPlayingIdRef.current = null;
+    playingPlaylistIdRef.current = null;
+    warmedNextKeyRef.current = null;
+    const active = getActiveAudio();
+    const standby = getStandbyAudio();
+    [active, standby].forEach((el) => {
+      if (!el) return;
+      try {
+        el.pause();
+        el.removeAttribute('src');
+        el.load();
+      } catch {}
+    });
+    setCurrentTime(0);
+    setDuration(0);
+    setIsPlaying(false);
+    setIsBuffering(false);
+    setQueue([]);
+    setCurrentIndex(-1);
+    setFullPlayerOpen(false);
+    setQueueOpen(false);
+  };
+
+  const playTrack = (
+    track: Track,
+    list: Track[],
+    permanent = false,
+    playlistId: string | null = null
+  ) => {
     clearCrossfade();
     consecutiveErrorsRef.current = 0;
     autoAdvanceRef.current = false;
     saveQueueRef.current = permanent;
+    playingPlaylistIdRef.current = playlistId;
     warmedNextKeyRef.current = null;
 
     const idx = list.findIndex((t) => t.id === track.id);
@@ -1597,6 +1611,9 @@ export default function App() {
 
     if (playlistDialog.mode === 'delete') {
       const { playlistId, name } = playlistDialog;
+      if (playingPlaylistIdRef.current === playlistId) {
+        stopPlaybackCompletely();
+      }
       updatePlaylists((prev) => prev.filter((p) => p.id !== playlistId));
       setPinnedItems((prev) => {
         const next = prev.filter(
@@ -1667,14 +1684,87 @@ export default function App() {
     }
   };
 
-  const removeTrackFromPlaylist = (playlistId: string, trackId: string) => {
+  const removeTrackFromPlaylist = (
+    playlistId: string,
+    trackId: string,
+    trackIdx?: number
+  ) => {
     updatePlaylists((prev) =>
-      prev.map((p) =>
-        p.id === playlistId
-          ? { ...p, tracks: p.tracks.filter((t) => t.id !== trackId) }
-          : p
-      )
+      prev.map((p) => {
+        if (p.id !== playlistId) return p;
+        if (
+          typeof trackIdx === 'number' &&
+          p.tracks[trackIdx] &&
+          p.tracks[trackIdx].id === trackId
+        ) {
+          return {
+            ...p,
+            tracks: p.tracks.filter((_, i) => i !== trackIdx),
+          };
+        }
+        return { ...p, tracks: p.tracks.filter((t) => t.id !== trackId) };
+      })
     );
+
+    const { queue: q, currentIndex: curIdx } = queueStateRef.current;
+    if (q.length === 0) return;
+
+    const isSamePlaylist = playingPlaylistIdRef.current === playlistId;
+    const isPlayingThisTrack = curIdx >= 0 && q[curIdx]?.id === trackId;
+    if (!isSamePlaylist && !isPlayingThisTrack) return;
+
+    const removeIdx =
+      typeof trackIdx === 'number' && q[trackIdx]?.id === trackId
+        ? trackIdx
+        : q.findIndex((t) => t.id === trackId);
+    if (removeIdx < 0) return;
+
+    const nextQueue = q.filter((_, i) => i !== removeIdx);
+
+    if (removeIdx !== curIdx) {
+      setQueue(nextQueue);
+      if (removeIdx < curIdx) {
+        setCurrentIndex(curIdx - 1);
+      }
+      return;
+    }
+
+    // Deleted the currently playing song
+    clearCrossfade();
+    const active = getActiveAudio();
+    const standby = getStandbyAudio();
+    if (standby) {
+      try {
+        standby.pause();
+        standby.removeAttribute('src');
+        standby.volume = 0;
+      } catch {}
+    }
+
+    // If there is no next song after it, stop cleanly without freezing the app
+    if (nextQueue.length === 0 || curIdx >= nextQueue.length) {
+      stopPlaybackCompletely();
+      return;
+    }
+
+    const nextTrack = nextQueue[curIdx];
+    const streamUrl = buildStreamUrl(nextTrack, saveQueueRef.current);
+    autoAdvanceRef.current = false;
+    consecutiveErrorsRef.current = 0;
+    expectedStreamUrlRef.current = streamUrl;
+    alreadyPlayingIdRef.current = `${nextTrack.id}:${curIdx}`;
+    setCurrentTime(0);
+    setDuration(0);
+    setIsBuffering(true);
+    setQueue(nextQueue);
+    setCurrentIndex(curIdx);
+    setPlayNonce((n) => n + 1);
+    if (active) {
+      active.src = streamUrl;
+      active.volume = 1;
+      active.play().catch(() => {});
+    }
+    pushRecent(nextTrack);
   };
 
   const movePlaylistOrder = (index: number, direction: -1 | 1) => {
@@ -2729,7 +2819,7 @@ export default function App() {
                     const shuffled = [...activePlaylist.tracks].sort(
                       () => Math.random() - 0.5
                     );
-                    playTrack(shuffled[0], shuffled, true);
+                    playTrack(shuffled[0], shuffled, true, activePlaylist.id);
                   };
 
                   return (
@@ -2759,7 +2849,8 @@ export default function App() {
                                 playTrack(
                                   activePlaylist.tracks[0],
                                   activePlaylist.tracks,
-                                  true
+                                  true,
+                                  activePlaylist.id
                                 )
                               }
                             >
@@ -2832,7 +2923,12 @@ export default function App() {
                               className="track-row"
                               onClick={() => {
                                 if (!editingPlaylist) {
-                                  playTrack(track, activePlaylist.tracks, true);
+                                  playTrack(
+                                    track,
+                                    activePlaylist.tracks,
+                                    true,
+                                    activePlaylist.id
+                                  );
                                 }
                               }}
                             >
@@ -2881,7 +2977,7 @@ export default function App() {
                                     style={{ color: '#ff453a' }}
                                     onClick={(e) => {
                                       e.stopPropagation();
-                                      removeTrackFromPlaylist(activePlaylist.id, track.id);
+                                      removeTrackFromPlaylist(activePlaylist.id, track.id, idx);
                                     }}
                                     aria-label="Eliminar canción"
                                   >
