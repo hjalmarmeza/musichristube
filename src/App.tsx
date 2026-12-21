@@ -38,6 +38,48 @@ import { Playlist, TabId, Track } from './types';
 
 type LibrarySection = 'menu' | 'playlists' | 'favorites' | 'artists' | 'albums' | 'songs';
 type PinnedItem = { kind: 'playlist' | 'radio'; id: string };
+type GeoRadioFav = {
+  stationuuid: string;
+  name?: string;
+  url?: string;
+  url_resolved?: string;
+  favicon?: string;
+  tags?: string;
+};
+
+const readGeoRadioFavorites = (): GeoRadioFav[] => {
+  try {
+    const raw = localStorage.getItem('neon_fav_stations');
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    if (!Array.isArray(parsed)) return [];
+    return parsed.filter(
+      (s): s is GeoRadioFav =>
+        Boolean(s && typeof s.stationuuid === 'string' && (s.url_resolved || s.url))
+    );
+  } catch {
+    return [];
+  }
+};
+
+const geoFavToTrack = (s: GeoRadioFav): Track => {
+  const tags = (s.tags || '')
+    .split(',')
+    .map((x) => x.trim())
+    .filter(Boolean)
+    .slice(0, 2)
+    .join(' · ');
+  const safeArtwork =
+    s.favicon && s.favicon.startsWith('https://') ? s.favicon : './icon.svg';
+  return {
+    id: `geo-${s.stationuuid}`,
+    title: s.name?.trim() || 'Emisora GeoRadio',
+    artist: tags || 'GeoRadio',
+    album: 'GeoRadio en vivo',
+    artwork: safeArtwork,
+    streamUrl: s.url_resolved || s.url || '',
+  };
+};
 
 const FEATURED_POOLS = [
   'latin pop 2025',
@@ -687,6 +729,9 @@ export default function App() {
       return [];
     }
   });
+  const [geoFavStations, setGeoFavStations] = useState<GeoRadioFav[]>(() =>
+    readGeoRadioFavorites()
+  );
 
   const [queue, setQueue] = useState<Track[]>([]);
   const [currentIndex, setCurrentIndex] = useState<number>(-1);
@@ -818,6 +863,17 @@ export default function App() {
 
   const isPinned = (kind: 'playlist' | 'radio', id: string) =>
     pinnedItems.some((item) => item.kind === kind && item.id === id);
+
+  const removeGeoFavStation = (stationuuid: string, label: string) => {
+    setGeoFavStations((prev) => {
+      const next = prev.filter((s) => s.stationuuid !== stationuuid);
+      try {
+        localStorage.setItem('neon_fav_stations', JSON.stringify(next));
+      } catch {}
+      showNotice(`"${label}" quitada de favoritas de GeoRadio`);
+      return next;
+    });
+  };
 
   const togglePinItem = (kind: 'playlist' | 'radio', id: string, label: string) => {
     setPinnedItems((prev) => {
@@ -1249,6 +1305,9 @@ export default function App() {
   }, [isBuffering, currentTrack?.id, currentTrack?.streamUrl]);
 
   useEffect(() => {
+    if (tab === 'library') {
+      setGeoFavStations(readGeoRadioFavorites());
+    }
     if (tab !== 'radio') return;
     clearCrossfade();
     autoAdvanceRef.current = false;
@@ -1257,6 +1316,22 @@ export default function App() {
     setIsPlaying(false);
     setIsBuffering(false);
   }, [tab]);
+
+  useEffect(() => {
+    const syncGeoFavs = () => setGeoFavStations(readGeoRadioFavorites());
+    const onStorage = (e: StorageEvent) => {
+      if (e.key === 'neon_fav_stations' || e.key === null) syncGeoFavs();
+    };
+    const onVis = () => {
+      if (!document.hidden) syncGeoFavs();
+    };
+    window.addEventListener('storage', onStorage);
+    document.addEventListener('visibilitychange', onVis);
+    return () => {
+      window.removeEventListener('storage', onStorage);
+      document.removeEventListener('visibilitychange', onVis);
+    };
+  }, []);
 
   const canRunCrossfade = () => {
     if (typeof document !== 'undefined' && document.hidden) return false;
@@ -2661,6 +2736,77 @@ export default function App() {
                               style={{ fontSize: 11, color: radio ? '#ff6b81' : 'var(--text-secondary)' }}
                             >
                               {radio ? '● En vivo' : `${playlist!.tracks.length} canciones`}
+                            </p>
+                          </div>
+                        );
+                      })}
+                    </div>
+                  </div>
+                );
+              })()}
+
+              {geoFavStations.length > 0 && (() => {
+                const geoTracks = geoFavStations.map(geoFavToTrack);
+                return (
+                  <div className="section" style={{ paddingTop: 0 }}>
+                    <h2 className="section-title" style={{ fontSize: 18, marginBottom: 12 }}>
+                      Favoritas de GeoRadio ({geoTracks.length})
+                    </h2>
+                    <div className="horizontal-scroll" style={{ gap: 12 }}>
+                      {geoFavStations.map((station, idx) => {
+                        const track = geoTracks[idx];
+                        const active = currentTrack?.id === track.id;
+                        return (
+                          <div
+                            key={station.stationuuid}
+                            className="pinned-card"
+                            style={{ flex: '0 0 104px', width: 104 }}
+                            onClick={() => playTrack(track, geoTracks, false)}
+                          >
+                            <div
+                              className="pinned-art"
+                              style={{
+                                display: 'flex',
+                                alignItems: 'center',
+                                justifyContent: 'center',
+                              }}
+                            >
+                              <img
+                                src={track.artwork}
+                                alt={track.title}
+                                style={{ width: '100%', height: '100%', objectFit: 'cover' }}
+                                onError={handleArtError}
+                              />
+                            </div>
+                            <button
+                              type="button"
+                              className="pinned-unpin-btn"
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                removeGeoFavStation(station.stationuuid, track.title);
+                              }}
+                              aria-label={`Quitar ${track.title} de favoritas de GeoRadio`}
+                            >
+                              <X size={12} />
+                            </button>
+                            <p
+                              className="card-title"
+                              style={{
+                                marginTop: 6,
+                                fontSize: 12,
+                                color: active ? 'var(--accent)' : undefined,
+                                whiteSpace: 'nowrap',
+                                overflow: 'hidden',
+                                textOverflow: 'ellipsis',
+                              }}
+                            >
+                              {track.title}
+                            </p>
+                            <p
+                              className="card-subtitle"
+                              style={{ fontSize: 11, color: active ? '#ff6b81' : 'var(--text-secondary)' }}
+                            >
+                              {active ? '● Sonando' : '● En vivo'}
                             </p>
                           </div>
                         );
