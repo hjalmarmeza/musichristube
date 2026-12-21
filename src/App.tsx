@@ -2626,193 +2626,212 @@ export default function App() {
               </div>
 
               {(() => {
-                const resolvedPins = pinnedItems
-                  .map((item) => {
-                    if (item.kind === 'playlist') {
-                      const pl = playlists.find((p) => p.id === item.id);
-                      if (!pl) return null;
-                      return { item, playlist: pl, radio: null };
-                    }
-                    const station = CHRISTIAN_RADIOS.find((r) => r.id === item.id);
-                    if (!station) return null;
-                    return { item, playlist: null, radio: station };
-                  })
-                  .filter((x): x is NonNullable<typeof x> => x !== null);
+                const pinnedPlaylists = pinnedItems
+                  .filter((item) => item.kind === 'playlist')
+                  .map((item) => playlists.find((p) => p.id === item.id))
+                  .filter((pl): pl is Playlist => Boolean(pl));
 
-                if (resolvedPins.length === 0) return null;
+                const pinnedChristianRadios = pinnedItems
+                  .filter((item) => item.kind === 'radio')
+                  .map((item) => CHRISTIAN_RADIOS.find((r) => r.id === item.id))
+                  .filter((r): r is Track => Boolean(r));
+
+                const seenUrls = new Set<string>();
+                const combinedRadios: {
+                  track: Track;
+                  source: 'christian' | 'geo';
+                  removeId: string;
+                }[] = [];
+
+                pinnedChristianRadios.forEach((track) => {
+                  const key = (track.streamUrl || track.id).toLowerCase();
+                  if (!seenUrls.has(key)) {
+                    seenUrls.add(key);
+                    combinedRadios.push({
+                      track,
+                      source: 'christian',
+                      removeId: track.id,
+                    });
+                  }
+                });
+
+                geoFavStations.forEach((station) => {
+                  const track = geoFavToTrack(station);
+                  const key = (track.streamUrl || track.id).toLowerCase();
+                  if (!seenUrls.has(key)) {
+                    seenUrls.add(key);
+                    combinedRadios.push({
+                      track,
+                      source: 'geo',
+                      removeId: station.stationuuid,
+                    });
+                  }
+                });
+
+                const combinedTracks = combinedRadios.map((r) => r.track);
+
                 return (
-                  <div className="section" style={{ paddingTop: 0 }}>
-                    <h2 className="section-title" style={{ fontSize: 18, marginBottom: 12 }}>
-                      Fijados ({resolvedPins.length}/6)
-                    </h2>
-                    <div className="pinned-grid">
-                      {resolvedPins.map(({ item, playlist, radio }) => {
-                        const title = playlist ? playlist.name : radio!.title;
-                        const covers = playlist
-                          ? playlist.tracks.slice(0, 4)
-                          : [];
-                        return (
-                          <div
-                            key={`${item.kind}-${item.id}`}
-                            className="pinned-card"
-                            onClick={() => {
-                              if (playlist) {
-                                setPlaylistTrackFilter('');
-                                setLibSection('playlists');
-                                setSelectedPlaylistId(playlist.id);
-                              } else if (radio) {
-                                playTrack(radio, CHRISTIAN_RADIOS, false);
-                              }
-                            }}
-                          >
-                            <div
-                              className="pinned-art"
-                              style={{
-                                display:
-                                  playlist && covers.length === 4 ? 'grid' : 'flex',
-                                gridTemplateColumns:
-                                  playlist && covers.length === 4 ? 'repeat(2, 1fr)' : undefined,
-                                gridTemplateRows:
-                                  playlist && covers.length === 4 ? 'repeat(2, 1fr)' : undefined,
-                                alignItems: 'center',
-                                justifyContent: 'center',
-                              }}
-                            >
-                              {playlist ? (
-                                covers.length === 0 ? (
-                                  <ListMusic size={28} color="#8e8e93" />
-                                ) : covers.length < 4 ? (
-                                  <img
-                                    src={covers[0].artwork}
-                                    alt={title}
-                                    style={{ width: '100%', height: '100%', objectFit: 'cover' }}
-                                    onError={handleArtError}
-                                  />
-                                ) : (
-                                  covers.map((t, i) => (
+                  <>
+                    {pinnedPlaylists.length > 0 && (
+                      <div className="section" style={{ paddingTop: 0 }}>
+                        <h2 className="section-title" style={{ fontSize: 18, marginBottom: 12 }}>
+                          Fijados ({pinnedPlaylists.length})
+                        </h2>
+                        <div className="horizontal-scroll" style={{ gap: 12 }}>
+                          {pinnedPlaylists.map((playlist) => {
+                            const covers = playlist.tracks.slice(0, 4);
+                            return (
+                              <div
+                                key={playlist.id}
+                                className="pinned-card"
+                                style={{ flex: '0 0 104px', width: 104 }}
+                                onClick={() => {
+                                  setPlaylistTrackFilter('');
+                                  setLibSection('playlists');
+                                  setSelectedPlaylistId(playlist.id);
+                                }}
+                              >
+                                <div
+                                  className="pinned-art"
+                                  style={{
+                                    display: covers.length === 4 ? 'grid' : 'flex',
+                                    gridTemplateColumns:
+                                      covers.length === 4 ? 'repeat(2, 1fr)' : undefined,
+                                    gridTemplateRows:
+                                      covers.length === 4 ? 'repeat(2, 1fr)' : undefined,
+                                    alignItems: 'center',
+                                    justifyContent: 'center',
+                                  }}
+                                >
+                                  {covers.length === 0 ? (
+                                    <ListMusic size={28} color="#8e8e93" />
+                                  ) : covers.length < 4 ? (
                                     <img
-                                      key={`${t.id}-${i}`}
-                                      src={t.artwork}
-                                      alt=""
+                                      src={covers[0].artwork}
+                                      alt={playlist.name}
                                       style={{ width: '100%', height: '100%', objectFit: 'cover' }}
                                       onError={handleArtError}
                                     />
-                                  ))
-                                )
-                              ) : (
-                                <img
-                                  src={radio!.artwork}
-                                  alt={title}
-                                  style={{ width: '100%', height: '100%', objectFit: 'cover' }}
-                                  onError={handleArtError}
-                                />
-                              )}
-                            </div>
-                            <button
-                              type="button"
-                              className="pinned-unpin-btn"
-                              onClick={(e) => {
-                                e.stopPropagation();
-                                togglePinItem(item.kind, item.id, title);
-                              }}
-                              aria-label={`Desfijar ${title}`}
-                            >
-                              <X size={12} />
-                            </button>
-                            <p
-                              className="card-title"
-                              style={{
-                                marginTop: 6,
-                                fontSize: 12,
-                                whiteSpace: 'nowrap',
-                                overflow: 'hidden',
-                                textOverflow: 'ellipsis',
-                              }}
-                            >
-                              {title}
-                            </p>
-                            <p
-                              className="card-subtitle"
-                              style={{ fontSize: 11, color: radio ? '#ff6b81' : 'var(--text-secondary)' }}
-                            >
-                              {radio ? '● En vivo' : `${playlist!.tracks.length} canciones`}
-                            </p>
-                          </div>
-                        );
-                      })}
-                    </div>
-                  </div>
-                );
-              })()}
+                                  ) : (
+                                    covers.map((t, i) => (
+                                      <img
+                                        key={`${t.id}-${i}`}
+                                        src={t.artwork}
+                                        alt=""
+                                        style={{ width: '100%', height: '100%', objectFit: 'cover' }}
+                                        onError={handleArtError}
+                                      />
+                                    ))
+                                  )}
+                                </div>
+                                <button
+                                  type="button"
+                                  className="pinned-unpin-btn"
+                                  onClick={(e) => {
+                                    e.stopPropagation();
+                                    togglePinItem('playlist', playlist.id, playlist.name);
+                                  }}
+                                  aria-label={`Desfijar ${playlist.name}`}
+                                >
+                                  <X size={12} />
+                                </button>
+                                <p
+                                  className="card-title"
+                                  style={{
+                                    marginTop: 6,
+                                    fontSize: 12,
+                                    whiteSpace: 'nowrap',
+                                    overflow: 'hidden',
+                                    textOverflow: 'ellipsis',
+                                  }}
+                                >
+                                  {playlist.name}
+                                </p>
+                                <p className="card-subtitle" style={{ fontSize: 11 }}>
+                                  {playlist.tracks.length} canciones
+                                </p>
+                              </div>
+                            );
+                          })}
+                        </div>
+                      </div>
+                    )}
 
-              {geoFavStations.length > 0 && (() => {
-                const geoTracks = geoFavStations.map(geoFavToTrack);
-                return (
-                  <div className="section" style={{ paddingTop: 0 }}>
-                    <h2 className="section-title" style={{ fontSize: 18, marginBottom: 12 }}>
-                      Favoritas de GeoRadio ({geoTracks.length})
-                    </h2>
-                    <div className="horizontal-scroll" style={{ gap: 12 }}>
-                      {geoFavStations.map((station, idx) => {
-                        const track = geoTracks[idx];
-                        const active = currentTrack?.id === track.id;
-                        return (
-                          <div
-                            key={station.stationuuid}
-                            className="pinned-card"
-                            style={{ flex: '0 0 104px', width: 104 }}
-                            onClick={() => playTrack(track, geoTracks, false)}
-                          >
-                            <div
-                              className="pinned-art"
-                              style={{
-                                display: 'flex',
-                                alignItems: 'center',
-                                justifyContent: 'center',
-                              }}
-                            >
-                              <img
-                                src={track.artwork}
-                                alt={track.title}
-                                style={{ width: '100%', height: '100%', objectFit: 'cover' }}
-                                onError={handleArtError}
-                              />
-                            </div>
-                            <button
-                              type="button"
-                              className="pinned-unpin-btn"
-                              onClick={(e) => {
-                                e.stopPropagation();
-                                removeGeoFavStation(station.stationuuid, track.title);
-                              }}
-                              aria-label={`Quitar ${track.title} de favoritas de GeoRadio`}
-                            >
-                              <X size={12} />
-                            </button>
-                            <p
-                              className="card-title"
-                              style={{
-                                marginTop: 6,
-                                fontSize: 12,
-                                color: active ? 'var(--accent)' : undefined,
-                                whiteSpace: 'nowrap',
-                                overflow: 'hidden',
-                                textOverflow: 'ellipsis',
-                              }}
-                            >
-                              {track.title}
-                            </p>
-                            <p
-                              className="card-subtitle"
-                              style={{ fontSize: 11, color: active ? '#ff6b81' : 'var(--text-secondary)' }}
-                            >
-                              {active ? '● Sonando' : '● En vivo'}
-                            </p>
-                          </div>
-                        );
-                      })}
-                    </div>
-                  </div>
+                    {combinedRadios.length > 0 && (
+                      <div className="section" style={{ paddingTop: 0 }}>
+                        <h2 className="section-title" style={{ fontSize: 18, marginBottom: 12 }}>
+                          Radios favoritas ({combinedRadios.length})
+                        </h2>
+                        <div className="horizontal-scroll" style={{ gap: 12 }}>
+                          {combinedRadios.map(({ track, source, removeId }) => {
+                            const active = currentTrack?.id === track.id;
+                            return (
+                              <div
+                                key={`${source}-${removeId}`}
+                                className="pinned-card"
+                                style={{ flex: '0 0 104px', width: 104 }}
+                                onClick={() => playTrack(track, combinedTracks, false)}
+                              >
+                                <div
+                                  className="pinned-art"
+                                  style={{
+                                    display: 'flex',
+                                    alignItems: 'center',
+                                    justifyContent: 'center',
+                                    background: '#16161a',
+                                  }}
+                                >
+                                  <img
+                                    src={track.artwork}
+                                    alt={track.title}
+                                    style={{ width: '100%', height: '100%', objectFit: 'contain' }}
+                                    onError={handleArtError}
+                                  />
+                                </div>
+                                <button
+                                  type="button"
+                                  className="pinned-unpin-btn"
+                                  onClick={(e) => {
+                                    e.stopPropagation();
+                                    if (source === 'christian') {
+                                      togglePinItem('radio', removeId, track.title);
+                                    } else {
+                                      removeGeoFavStation(removeId, track.title);
+                                    }
+                                  }}
+                                  aria-label={`Quitar ${track.title} de radios favoritas`}
+                                >
+                                  <X size={12} />
+                                </button>
+                                <p
+                                  className="card-title"
+                                  style={{
+                                    marginTop: 6,
+                                    fontSize: 12,
+                                    color: active ? 'var(--accent)' : undefined,
+                                    whiteSpace: 'nowrap',
+                                    overflow: 'hidden',
+                                    textOverflow: 'ellipsis',
+                                  }}
+                                >
+                                  {track.title}
+                                </p>
+                                <p
+                                  className="card-subtitle"
+                                  style={{
+                                    fontSize: 11,
+                                    color: active ? '#ff6b81' : 'var(--text-secondary)',
+                                  }}
+                                >
+                                  {active ? '● Sonando' : '● En vivo'}
+                                </p>
+                              </div>
+                            );
+                          })}
+                        </div>
+                      </div>
+                    )}
+                  </>
                 );
               })()}
 
