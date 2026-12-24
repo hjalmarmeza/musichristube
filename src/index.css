@@ -1392,6 +1392,15 @@ body {
     font-size: 15px;
   }
 
+  .track-row .icon-btn {
+    padding: 10px !important;
+  }
+
+  .track-row .icon-btn svg {
+    width: 22px;
+    height: 22px;
+  }
+
   .genre-grid {
     grid-template-columns: repeat(4, minmax(0, 1fr));
     gap: 20px;
