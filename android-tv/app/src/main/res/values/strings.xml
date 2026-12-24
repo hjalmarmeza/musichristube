@@ -1,0 +1,7 @@
+<resources>
+    <string name="app_name">MusiChris</string>
+    <style name="AppTheme" parent="android:Theme.DeviceDefault.NoActionBar.Fullscreen">
+        <item name="android:windowBackground">#101628</item>
+        <item name="android:colorPrimary">#FA243C</item>
+    </style>
+</resources>

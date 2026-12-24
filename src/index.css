@@ -1233,3 +1233,48 @@ body {
     transition-duration: 0.01ms !important;
   }
 }
+
+/* Widescreen / Android TV adaptation (leaves mobile untouched) */
+@media (min-width: 900px) {
+  .app-shell {
+    max-width: 1120px;
+    padding-left: 24px;
+    padding-right: 24px;
+    padding-bottom: calc(140px + var(--safe-bottom));
+  }
+
+  .genre-grid {
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+  }
+
+  .recent-grid {
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+  }
+
+  .pinned-grid {
+    grid-template-columns: repeat(6, minmax(0, 1fr));
+  }
+
+  .mini-player,
+  .bottom-nav {
+    max-width: 680px;
+  }
+
+  .full-player {
+    max-width: 100%;
+    padding-left: 12vw;
+    padding-right: 12vw;
+    justify-content: center;
+  }
+
+  .full-player-art {
+    max-height: min(50vh, 420px);
+  }
+}
+
+/* Clear remote-control D-pad focus ring on TV */
+button:focus-visible,
+[tabindex]:focus-visible {
+  outline: 2.5px solid #ff6b81;
+  outline-offset: 2px;
+}

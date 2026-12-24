@@ -1,0 +1,56 @@
+name: Build Android TV APK
+
+on:
+  push:
+    branches: ['main']
+    paths:
+      - 'android-tv/**'
+      - '.github/workflows/build-tv-apk.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build-apk:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: 'temurin'
+          java-version: '17'
+
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.9'
+
+      - name: Set up Android SDK
+        uses: android-actions/setup-android@v3
+
+      - name: Build Debug APK
+        working-directory: android-tv
+        run: gradle assembleDebug --no-daemon
+
+      - name: Rename APK
+        run: cp android-tv/app/build/outputs/apk/debug/app-debug.apk MusiChris-TV.apk
+
+      - name: Upload APK artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: MusiChris-TV
+          path: MusiChris-TV.apk
+
+      - name: Publish direct TV download link
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: tv-latest
+          name: MusiChris TV (Android TV / Google TV / Fire TV)
+          body: |
+            APK ligero privado para instalar **MusiChris** en Android TV, Google TV o Fire TV.
+            Se actualiza automáticamente desde la versión web cada vez que mejoras la app.
+          files: MusiChris-TV.apk
+          make_latest: 'true'
