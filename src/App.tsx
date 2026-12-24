@@ -2571,20 +2571,7 @@ export default function App() {
       )}
 
       {tab === 'radio' && (
-        <div
-          style={{
-            position: 'fixed',
-            inset: 0,
-            maxWidth: 480,
-            margin: '0 auto',
-            background: '#000000',
-            display: 'flex',
-            flexDirection: 'column',
-            zIndex: 50,
-            paddingTop: 'var(--safe-top)',
-            paddingBottom: 'var(--safe-bottom)',
-          }}
-        >
+        <div className="georadio-overlay">
           <div
             style={{
               display: 'flex',

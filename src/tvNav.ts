@@ -161,6 +161,211 @@ function clickFirstMatching(selectors: string[]): boolean {
   return false;
 }
 
+const GEORADIO_SELECTOR = [
+  'button:not([disabled])',
+  'a[href]',
+  'input:not([disabled])',
+  'select:not([disabled])',
+  '.station-card',
+  '.dial-station-card',
+  '.genre-chip',
+  '.genre-tile',
+  '.chip-pop-country',
+].join(',');
+
+const boundIframes = new WeakSet<HTMLIFrameElement>();
+
+function attachGeoRadioIframeNav() {
+  const iframe = document.querySelector<HTMLIFrameElement>('iframe[title="GeoRadio"]');
+  if (!iframe || boundIframes.has(iframe)) return;
+  boundIframes.add(iframe);
+
+  const wire = () => {
+    let win: Window | null = null;
+    let doc: Document | null = null;
+    try {
+      win = iframe.contentWindow;
+      doc = iframe.contentDocument;
+      if (!win || !doc || !doc.body) return;
+      // Access check (same-origin on GitHub Pages)
+      void doc.location.href;
+    } catch {
+      return;
+    }
+
+    if ((win as unknown as { __mctTvBound?: boolean }).__mctTvBound) return;
+    (win as unknown as { __mctTvBound?: boolean }).__mctTvBound = true;
+
+    // Inject crisp focus ring inside GeoRadio without modifying GeoRadio repo
+    if (!doc.getElementById('mct-tv-focus-style')) {
+      const style = doc.createElement('style');
+      style.id = 'mct-tv-focus-style';
+      style.textContent = `
+        .mct-tv-focus {
+          outline: 3px solid #ff4d6d !important;
+          outline-offset: 2px !important;
+          box-shadow: 0 0 0 5px rgba(250, 36, 60, 0.30), 0 10px 24px rgba(0, 0, 0, 0.45) !important;
+        }
+      `;
+      doc.head.appendChild(style);
+    }
+
+    const isVis = (el: HTMLElement): boolean => {
+      if (el.offsetParent === null) {
+        const pos = win!.getComputedStyle(el).position;
+        if (pos !== 'fixed' && pos !== 'sticky') return false;
+      }
+      const r = el.getBoundingClientRect();
+      if (r.width < 8 || r.height < 8) return false;
+      const st = win!.getComputedStyle(el);
+      return st.visibility !== 'hidden' && st.display !== 'none' && st.opacity !== '0';
+    };
+
+    const getItems = (): HTMLElement[] => {
+      const nodes = Array.from(doc!.querySelectorAll<HTMLElement>(GEORADIO_SELECTOR));
+      const out: HTMLElement[] = [];
+      for (const el of nodes) {
+        if (!isVis(el)) continue;
+        if (
+          !el.hasAttribute('tabindex') &&
+          el.tagName !== 'BUTTON' &&
+          el.tagName !== 'INPUT' &&
+          el.tagName !== 'SELECT' &&
+          el.tagName !== 'A'
+        ) {
+          el.setAttribute('tabindex', '0');
+        }
+        out.push(el);
+      }
+      return out;
+    };
+
+    const focusItem = (el: HTMLElement) => {
+      doc!.querySelectorAll('.mct-tv-focus').forEach((n) => n.classList.remove('mct-tv-focus'));
+      el.classList.add('mct-tv-focus');
+      try {
+        el.focus({ preventScroll: true });
+      } catch {
+        el.focus();
+      }
+      try {
+        el.scrollIntoView({ block: 'nearest', inline: 'nearest', behavior: 'smooth' });
+      } catch {
+        el.scrollIntoView(false);
+      }
+    };
+
+    const returnToMusiChris = () => {
+      const backBtn = document.querySelector<HTMLElement>('.georadio-overlay .back-btn, .back-btn');
+      if (backBtn) {
+        backBtn.click();
+      }
+    };
+
+    win.addEventListener(
+      'keydown',
+      (e: KeyboardEvent) => {
+        const code = e.keyCode;
+        const key = e.key;
+
+        // Hardware Play/Pause/Next/Prev
+        if (code === 415 || code === 19 || code === 10252) {
+          e.preventDefault();
+          const playBtn = doc!.querySelector<HTMLElement>('#btn-play-toggle, .btn-play-large, .btn-spotlight-play');
+          playBtn?.click();
+          return;
+        }
+        if (code === 417 || code === 10233) {
+          e.preventDefault();
+          doc!.querySelector<HTMLElement>('.btn-next')?.click();
+          return;
+        }
+        if (code === 412 || code === 10232) {
+          e.preventDefault();
+          doc!.querySelector<HTMLElement>('.btn-prev')?.click();
+          return;
+        }
+
+        // Return / Back / Escape -> close GeoRadio overlay or return straight to MusiChris
+        if (code === 10009 || key === 'Escape') {
+          e.preventDefault();
+          const closeBtn = Array.from(
+            doc!.querySelectorAll<HTMLElement>('.btn-close-filters, .btn-close-sleep, .btn-player-dismiss, .btn-close-mobile')
+          ).find(isVis);
+          if (closeBtn) {
+            closeBtn.click();
+            return;
+          }
+          returnToMusiChris();
+          return;
+        }
+
+        let dir: 'up' | 'down' | 'left' | 'right' | null = null;
+        if (key === 'ArrowUp' || code === 38) dir = 'up';
+        else if (key === 'ArrowDown' || code === 40) dir = 'down';
+        else if (key === 'ArrowLeft' || code === 37) dir = 'left';
+        else if (key === 'ArrowRight' || code === 39) dir = 'right';
+
+        const active = doc!.activeElement as HTMLElement | null;
+        const inInput =
+          active &&
+          (active.tagName === 'INPUT' || active.tagName === 'TEXTAREA' || active.tagName === 'SELECT');
+
+        if (dir) {
+          if (inInput && (dir === 'left' || dir === 'right')) return;
+          e.preventDefault();
+          const items = getItems();
+          if (items.length === 0) return;
+
+          if (!active || active === doc!.body || !items.includes(active)) {
+            focusItem(items[0]);
+            return;
+          }
+
+          const next = findNext(active, items, dir);
+          if (next) {
+            focusItem(next);
+          } else if (dir === 'up') {
+            // At the very top of GeoRadio, ArrowUp jumps to the "Volver a MusiChris" bar
+            const backBtn = document.querySelector<HTMLElement>('.georadio-overlay .back-btn');
+            if (backBtn) {
+              doc!.querySelectorAll('.mct-tv-focus').forEach((n) => n.classList.remove('mct-tv-focus'));
+              setTvFocus(backBtn);
+            }
+          }
+          return;
+        }
+
+        if ((key === 'Enter' || code === 13) && active && active !== doc!.body) {
+          if (inInput) return;
+          if (active.tagName !== 'BUTTON' && active.tagName !== 'A') {
+            e.preventDefault();
+            active.click();
+          }
+        }
+      },
+      true
+    );
+
+    // Move focus into GeoRadio once loaded
+    window.setTimeout(() => {
+      try {
+        iframe.focus();
+      } catch {}
+      const welcome = doc!.querySelector<HTMLElement>('.btn-welcome-enter');
+      if (welcome && isVis(welcome)) {
+        focusItem(welcome);
+        return;
+      }
+      const items = getItems();
+      if (items.length > 0) focusItem(items[0]);
+    }, 350);
+  };
+
+  iframe.addEventListener('load', wire);
+  wire();
+}
+
 export function initTvNavigation() {
   const isTv = isTvEnvironment();
   if (isTv) {
@@ -219,6 +424,7 @@ export function initTvNavigation() {
     window.setTimeout(ensureInitialFocus, 2800);
     const observer = new MutationObserver(() => {
       syncFocusable();
+      attachGeoRadioIframeNav();
       const scope = getActiveScope();
       if (scope !== lastScope) {
         window.setTimeout(ensureInitialFocus, 80);
@@ -304,6 +510,22 @@ export function initTvNavigation() {
         if (!active || active === document.body || !scope.contains(active)) {
           setTvFocus(candidates[0]);
           return;
+        }
+        if (dir === 'down' && active?.closest('.georadio-overlay')) {
+          const iframe = document.querySelector<HTMLIFrameElement>('iframe[title="GeoRadio"]');
+          if (iframe) {
+            try {
+              const idoc = iframe.contentDocument;
+              const first = idoc?.querySelector<HTMLElement>(GEORADIO_SELECTOR);
+              if (first) {
+                document.querySelectorAll('.tv-focus').forEach((n) => n.classList.remove('tv-focus'));
+                iframe.focus();
+                first.classList.add('mct-tv-focus');
+                first.focus();
+                return;
+              }
+            } catch {}
+          }
         }
         const next = findNext(active, candidates, dir);
         if (next) {

@@ -1234,8 +1234,24 @@ body {
   }
 }
 
+.georadio-overlay {
+  position: fixed;
+  inset: 0;
+  max-width: 480px;
+  margin: 0 auto;
+  background: #000000;
+  display: flex;
+  flex-direction: column;
+  z-index: 50;
+  padding-top: var(--safe-top);
+  padding-bottom: var(--safe-bottom);
+}
+
 /* Widescreen / Android TV adaptation (leaves mobile untouched) */
 @media (min-width: 900px) {
+  .georadio-overlay {
+    max-width: 100%;
+  }
   .app-shell {
     max-width: 1120px;
     padding-left: 24px;
