@@ -2217,7 +2217,7 @@ export default function App() {
 
           <div className="section">
             <h2 className="section-title">
-              Sugerencias destacadas
+              Sugerencias destacadas{' '}
               <br />
               para ti
             </h2>
