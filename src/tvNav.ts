@@ -1,0 +1,334 @@
+const FOCUSABLE_SELECTOR = [
+  'button:not([disabled])',
+  'a[href]',
+  'input:not([disabled])',
+  '.card-editorial',
+  '.card-square',
+  '.genre-card',
+  '.recent-grid-card',
+  '.pinned-card',
+  '.library-menu-row',
+  '.playlist-row',
+  '.track-row',
+  '.menu-item',
+  '.menu-quick-btn',
+  '.modal-btn',
+  '.mini-player',
+].join(',');
+
+const OVERLAY_SELECTORS = [
+  '.modal-overlay',
+  '.menu-overlay',
+  '.full-player',
+];
+
+function isTvEnvironment(): boolean {
+  try {
+    if (new URLSearchParams(window.location.search).get('tv') === '1') {
+      sessionStorage.setItem('mct_tv_mode', '1');
+      return true;
+    }
+    if (sessionStorage.getItem('mct_tv_mode') === '1') return true;
+  } catch {}
+  return /Tizen|SMART-TV|SmartTV|Web0S|AFT|Android TV|GoogleTV/i.test(
+    navigator.userAgent
+  );
+}
+
+function getActiveScope(): HTMLElement {
+  // Prefer the top-most open overlay so remote stays trapped inside dialogs/player
+  for (const sel of OVERLAY_SELECTORS) {
+    const matches = document.querySelectorAll<HTMLElement>(sel);
+    for (let i = matches.length - 1; i >= 0; i--) {
+      const el = matches[i];
+      const style = window.getComputedStyle(el);
+      if (style.display !== 'none' && style.visibility !== 'hidden') {
+        return el;
+      }
+    }
+  }
+  return document.body;
+}
+
+function isVisible(el: HTMLElement): boolean {
+  if (el.offsetParent === null) {
+    const pos = window.getComputedStyle(el).position;
+    if (pos !== 'fixed' && pos !== 'sticky') return false;
+  }
+  const rect = el.getBoundingClientRect();
+  if (rect.width < 8 || rect.height < 8) return false;
+  const style = window.getComputedStyle(el);
+  return style.visibility !== 'hidden' && style.opacity !== '0' && style.display !== 'none';
+}
+
+function getCandidates(scope: HTMLElement): HTMLElement[] {
+  const nodes = Array.from(scope.querySelectorAll<HTMLElement>(FOCUSABLE_SELECTOR));
+  const result: HTMLElement[] = [];
+  for (const el of nodes) {
+    // Skip elements inside hidden overlays when scope is body
+    if (scope === document.body && el.closest('.entry-screen')) continue;
+    // Skip disabled range input
+    if (el instanceof HTMLInputElement && el.disabled) continue;
+    if (!isVisible(el)) continue;
+    if (!el.hasAttribute('tabindex') && el.tagName !== 'BUTTON' && el.tagName !== 'INPUT' && el.tagName !== 'A') {
+      el.setAttribute('tabindex', '0');
+    }
+    result.push(el);
+  }
+  return result;
+}
+
+function setTvFocus(el: HTMLElement) {
+  document.querySelectorAll('.tv-focus').forEach((n) => n.classList.remove('tv-focus'));
+  el.classList.add('tv-focus');
+  try {
+    el.focus({ preventScroll: true });
+  } catch {
+    el.focus();
+  }
+  try {
+    el.scrollIntoView({ block: 'nearest', inline: 'nearest', behavior: 'smooth' });
+  } catch {
+    el.scrollIntoView(false);
+  }
+}
+
+function findNext(
+  current: HTMLElement,
+  candidates: HTMLElement[],
+  dir: 'up' | 'down' | 'left' | 'right'
+): HTMLElement | null {
+  const from = current.getBoundingClientRect();
+  const fx = from.left + from.width / 2;
+  const fy = from.top + from.height / 2;
+
+  let best: HTMLElement | null = null;
+  let bestScore = Infinity;
+
+  for (const el of candidates) {
+    if (el === current) continue;
+    // Don't jump between a parent container and its own child button on Up/Down
+    if ((dir === 'up' || dir === 'down') && (current.contains(el) || el.contains(current))) {
+      continue;
+    }
+    const r = el.getBoundingClientRect();
+    const tx = r.left + r.width / 2;
+    const ty = r.top + r.height / 2;
+    const dx = tx - fx;
+    const dy = ty - fy;
+
+    // Require strict direction match
+    let primary = 0;
+    let perp = 0;
+    if (dir === 'right') {
+      if (dx <= 6) continue;
+      // Avoid jumping from inside a row directly to a far-away element if sibling button is inside
+      primary = dx;
+      perp = Math.abs(dy);
+    } else if (dir === 'left') {
+      if (dx >= -6) continue;
+      primary = -dx;
+      perp = Math.abs(dy);
+    } else if (dir === 'down') {
+      if (dy <= 6) continue;
+      primary = dy;
+      perp = Math.abs(dx);
+    } else if (dir === 'up') {
+      if (dy >= -6) continue;
+      primary = -dy;
+      perp = Math.abs(dx);
+    }
+
+    // Prefer aligned items heavily on the perpendicular axis
+    const score = primary + perp * (dir === 'left' || dir === 'right' ? 2.8 : 1.9);
+    if (score < bestScore) {
+      bestScore = score;
+      best = el;
+    }
+  }
+
+  return best;
+}
+
+function clickFirstMatching(selectors: string[]): boolean {
+  for (const sel of selectors) {
+    const el = document.querySelector<HTMLElement>(sel);
+    if (el && isVisible(el)) {
+      el.click();
+      return true;
+    }
+  }
+  return false;
+}
+
+export function initTvNavigation() {
+  const isTv = isTvEnvironment();
+  if (isTv) {
+    document.documentElement.classList.add('tv-mode');
+    try {
+      const tizenObj = (
+        window as unknown as {
+          tizen?: {
+            tvinputdevice?: { registerKey?: (key: string) => void };
+          };
+        }
+      ).tizen;
+      const reg = tizenObj?.tvinputdevice?.registerKey;
+      if (typeof reg === 'function') {
+        ['MediaPlayPause', 'MediaPlay', 'MediaPause', 'MediaFastForward', 'MediaRewind', 'MediaTrackNext', 'MediaTrackPrevious'].forEach(
+          (k) => {
+            try {
+              reg(k);
+            } catch {}
+          }
+        );
+      }
+    } catch {}
+  }
+
+  const syncFocusable = () => {
+    if (!document.documentElement.classList.contains('tv-mode')) return;
+    getCandidates(getActiveScope());
+  };
+
+  let lastScope: HTMLElement | null = null;
+  const ensureInitialFocus = () => {
+    if (!document.documentElement.classList.contains('tv-mode')) return;
+    const scope = getActiveScope();
+    const active = document.activeElement as HTMLElement | null;
+    if (scope === lastScope && active && scope.contains(active) && active !== document.body && isVisible(active)) {
+      active.classList.add('tv-focus');
+      return;
+    }
+    const candidates = getCandidates(scope);
+    if (candidates.length > 0) {
+      lastScope = scope;
+      // Prefer play button inside full player, otherwise first meaningful item
+      const preferred =
+        scope.querySelector<HTMLElement>('.play-btn-lg, .btn-play-pill, .modal-btn.confirm, .nav-item.active') ||
+        candidates[0];
+      if (preferred && isVisible(preferred)) {
+        setTvFocus(preferred);
+      } else {
+        setTvFocus(candidates[0]);
+      }
+    }
+  };
+
+  if (isTv) {
+    window.setTimeout(ensureInitialFocus, 2800);
+    const observer = new MutationObserver(() => {
+      syncFocusable();
+      const scope = getActiveScope();
+      if (scope !== lastScope) {
+        window.setTimeout(ensureInitialFocus, 80);
+      }
+    });
+    observer.observe(document.body, { childList: true, subtree: true });
+  }
+
+  window.addEventListener(
+    'keydown',
+    (e: KeyboardEvent) => {
+      const code = e.keyCode;
+      const key = e.key;
+
+      // Samsung TV hardware media keys
+      if (code === 415 || code === 19 || code === 10252) {
+        e.preventDefault();
+        clickFirstMatching(['.full-player .play-btn-lg', '.mini-player [aria-label="Reproducir o pausar"]']);
+        return;
+      }
+      if (code === 417 || code === 10233) {
+        e.preventDefault();
+        clickFirstMatching(['.full-player [aria-label="Siguiente"]', '.mini-player [aria-label="Siguiente"]']);
+        return;
+      }
+      if (code === 412 || code === 10232) {
+        e.preventDefault();
+        clickFirstMatching(['.full-player [aria-label="Anterior"]']);
+        return;
+      }
+
+      // Samsung TV Return / Back key (10009)
+      if (code === 10009) {
+        e.preventDefault();
+        const scope = getActiveScope();
+        if (scope !== document.body) {
+          const esc = new KeyboardEvent('keydown', { key: 'Escape', bubbles: true });
+          window.dispatchEvent(esc);
+          window.setTimeout(ensureInitialFocus, 100);
+          return;
+        }
+        if (clickFirstMatching(['.back-btn'])) {
+          window.setTimeout(ensureInitialFocus, 100);
+          return;
+        }
+        // Fallback: exit Tizen app cleanly if already at root
+        try {
+          const tizenObj = (window as unknown as { tizen?: { application?: { getCurrentApplication?: () => { exit?: () => void } } } }).tizen;
+          tizenObj?.application?.getCurrentApplication?.().exit?.();
+        } catch {}
+        return;
+      }
+
+      // Spatial arrow navigation
+      let dir: 'up' | 'down' | 'left' | 'right' | null = null;
+      if (key === 'ArrowUp' || code === 38) dir = 'up';
+      else if (key === 'ArrowDown' || code === 40) dir = 'down';
+      else if (key === 'ArrowLeft' || code === 37) dir = 'left';
+      else if (key === 'ArrowRight' || code === 39) dir = 'right';
+
+      const active = document.activeElement as HTMLElement | null;
+      const inTextInput =
+        active &&
+        (active.tagName === 'TEXTAREA' ||
+          (active.tagName === 'INPUT' &&
+            (active as HTMLInputElement).type !== 'range' &&
+            (active as HTMLInputElement).type !== 'button'));
+
+      if (dir) {
+        // Don't hijack Left/Right inside a text input or range progress bar
+        if (inTextInput && (dir === 'left' || dir === 'right')) return;
+        if (active instanceof HTMLInputElement && active.type === 'range' && (dir === 'left' || dir === 'right')) {
+          return;
+        }
+        if (!document.documentElement.classList.contains('tv-mode')) {
+          document.documentElement.classList.add('tv-mode');
+        }
+        e.preventDefault();
+        const scope = getActiveScope();
+        const candidates = getCandidates(scope);
+        if (candidates.length === 0) return;
+
+        if (!active || active === document.body || !scope.contains(active)) {
+          setTvFocus(candidates[0]);
+          return;
+        }
+        const next = findNext(active, candidates, dir);
+        if (next) {
+          setTvFocus(next);
+        }
+        return;
+      }
+
+      // Remote OK / Enter triggers focused card/row/button
+      if ((key === 'Enter' || code === 13) && active && active !== document.body) {
+        if (active.tagName === 'INPUT' || active.tagName === 'TEXTAREA') {
+          return;
+        }
+        if (active.tagName !== 'BUTTON' && active.tagName !== 'A') {
+          e.preventDefault();
+          active.click();
+          window.setTimeout(ensureInitialFocus, 100);
+        }
+      }
+    },
+    true
+  );
+
+  // Clear visual focus ring when user taps with mouse/touch
+  window.addEventListener('pointerdown', () => {
+    document.querySelectorAll('.tv-focus').forEach((n) => n.classList.remove('tv-focus'));
+  });
+}

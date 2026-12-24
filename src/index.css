@@ -1274,7 +1274,31 @@ body {
 
 /* Clear remote-control D-pad focus ring on TV */
 button:focus-visible,
-[tabindex]:focus-visible {
-  outline: 2.5px solid #ff6b81;
+[tabindex]:focus-visible,
+.tv-mode .tv-focus {
+  outline: 3px solid #ff4d6d !important;
   outline-offset: 2px;
+  box-shadow: 0 0 0 5px rgba(250, 36, 60, 0.28), 0 10px 26px rgba(0, 0, 0, 0.45);
+  border-radius: 12px;
+}
+
+.tv-mode .mini-player.tv-focus {
+  border-radius: 26px;
+}
+
+.tv-mode .nav-item.tv-focus,
+.tv-mode .icon-btn.tv-focus,
+.tv-mode .play-btn-lg.tv-focus,
+.tv-mode .pill-btn.tv-focus,
+.tv-mode .btn-play-pill.tv-focus,
+.tv-mode .btn-shuffle-pill.tv-focus {
+  border-radius: 999px;
+}
+
+.tv-mode .card-editorial.tv-focus,
+.tv-mode .card-square.tv-focus,
+.tv-mode .genre-card.tv-focus,
+.tv-mode .pinned-card.tv-focus {
+  transform: scale(1.04);
+  transition: transform 160ms ease, box-shadow 160ms ease;
 }
