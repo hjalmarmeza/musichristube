@@ -7,6 +7,7 @@ export interface Track {
   previewUrl?: string;
   streamUrl?: string;
   durationMs?: number;
+  isDailyEpisode?: boolean;
 }
 
 export interface Playlist {

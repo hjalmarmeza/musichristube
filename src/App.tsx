@@ -134,6 +134,48 @@ const GENRES = [
   { name: 'Instrumental', query: 'piano instrumental', color: 'linear-gradient(135deg, #34c759, #2b9348)' },
 ];
 
+const EN_CONTACTO_RSS_URL =
+  'https://www.omnycontent.com/d/playlist/7237c071-cd56-4495-998a-b23d00f69e8d/1cb79382-cef3-4954-9d99-b26701579b3b/c69d90a4-30b9-49b8-b6b2-b26701579b6e/podcast.rss';
+const DAILY_DEVOTIONAL_CACHE_KEY = 'mct_daily_devotional_v1';
+
+const isLiveRadioTrack = (t?: Track | null): boolean =>
+  Boolean(t?.streamUrl && !t.isDailyEpisode);
+
+const getLocalDateStamp = (): string => {
+  const d = new Date();
+  const y = d.getFullYear();
+  const m = String(d.getMonth() + 1).padStart(2, '0');
+  const day = String(d.getDate()).padStart(2, '0');
+  return `${y}-${m}-${day}`;
+};
+
+const formatSpanishShortDate = (pubDate?: string | null): string => {
+  const d = pubDate ? new Date(pubDate) : new Date();
+  if (Number.isNaN(d.getTime())) return 'Hoy';
+  try {
+    return d.toLocaleDateString('es-ES', { day: 'numeric', month: 'short' });
+  } catch {
+    return 'Hoy';
+  }
+};
+
+const toMediumOmnyArt = (url?: string | null): string => {
+  if (!url) return './rcec-logo.png';
+  return url.replace(/size=Large/gi, 'size=Medium');
+};
+
+const readCachedDailyDevotional = (): { date: string; track: Track } | null => {
+  try {
+    const raw = localStorage.getItem(DAILY_DEVOTIONAL_CACHE_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw);
+    if (parsed?.track?.streamUrl && typeof parsed?.date === 'string') {
+      return parsed;
+    }
+  } catch {}
+  return null;
+};
+
 const CHRISTIAN_RADIOS: Track[] = [
   {
     id: 'rad-musichris',
@@ -754,6 +796,9 @@ export default function App() {
   const [geoFavStations, setGeoFavStations] = useState<GeoRadioFav[]>(() =>
     readGeoRadioFavorites()
   );
+  const [dailyDevotional, setDailyDevotional] = useState<Track | null>(
+    () => readCachedDailyDevotional()?.track || null
+  );
   const [isTvMode] = useState<boolean>(() => detectTvMode());
   const [tvHeroIdx, setTvHeroIdx] = useState(0);
 
@@ -1361,6 +1406,62 @@ export default function App() {
     setIsPlaying(false);
     setIsBuffering(false);
   }, [tab, isTvMode]);
+
+  useEffect(() => {
+    const today = getLocalDateStamp();
+    const cached = readCachedDailyDevotional();
+    if (cached && cached.date === today) {
+      setDailyDevotional(cached.track);
+      return;
+    }
+
+    let cancelled = false;
+    fetch(EN_CONTACTO_RSS_URL)
+      .then((res) => (res.ok ? res.text() : ''))
+      .then((xml) => {
+        if (!xml || cancelled) return;
+        const doc = new DOMParser().parseFromString(xml, 'text/xml');
+        const channel = doc.querySelector('channel');
+        const item = channel?.querySelector('item');
+        if (!item) return;
+        const mp3Url = item.querySelector('enclosure')?.getAttribute('url') || '';
+        if (!mp3Url) return;
+        const rawTitle = (item.querySelector('title')?.textContent || '').trim();
+        const pubDate = item.querySelector('pubDate')?.textContent || '';
+        const durSec = Number(
+          item.getElementsByTagName('itunes:duration')[0]?.textContent || 0
+        );
+        const itemImg =
+          item.getElementsByTagName('itunes:image')[0]?.getAttribute('href') ||
+          channel?.getElementsByTagName('itunes:image')[0]?.getAttribute('href') ||
+          '';
+        const shortDate = formatSpanishShortDate(pubDate);
+        const track: Track = {
+          id: 'devocional-en-contacto-hoy',
+          title: 'Devocional del día',
+          artist: rawTitle
+            ? `${rawTitle} · En Contacto (${shortDate})`
+            : `Ministerios En Contacto (${shortDate})`,
+          album: 'En Contacto · Hoy',
+          artwork: toMediumOmnyArt(itemImg),
+          streamUrl: mp3Url,
+          durationMs: durSec > 0 ? durSec * 1000 : undefined,
+          isDailyEpisode: true,
+        };
+        try {
+          localStorage.setItem(
+            DAILY_DEVOTIONAL_CACHE_KEY,
+            JSON.stringify({ date: today, track })
+          );
+        } catch {}
+        if (!cancelled) setDailyDevotional(track);
+      })
+      .catch(() => {});
+
+    return () => {
+      cancelled = true;
+    };
+  }, []);
 
   useEffect(() => {
     const syncGeoFavs = () => setGeoFavStations(readGeoRadioFavorites());
@@ -2648,12 +2749,15 @@ export default function App() {
             </>
             )
           ) : (() => {
-            const filteredRadios = CHRISTIAN_RADIOS.filter(
+            const christianItems: Track[] = dailyDevotional
+              ? [dailyDevotional, ...CHRISTIAN_RADIOS]
+              : CHRISTIAN_RADIOS;
+            const filteredRadios = christianItems.filter(
               (r) =>
                 r.title.toLowerCase().includes(radioFilter.trim().toLowerCase()) ||
                 r.artist.toLowerCase().includes(radioFilter.trim().toLowerCase())
             );
-            const activeRadio = CHRISTIAN_RADIOS.find(
+            const activeRadio = christianItems.find(
               (r) => r.id === currentTrack?.id
             );
             if (isTvMode) {
@@ -2699,9 +2803,11 @@ export default function App() {
                     <h3>
                       {activeRadio
                         ? `Sonando: ${activeRadio.title}`
-                        : `${CHRISTIAN_RADIOS.length} emisoras en vivo del mundo`}
+                        : dailyDevotional
+                          ? `Devocional del día + ${CHRISTIAN_RADIOS.length} emisoras en vivo`
+                          : `${CHRISTIAN_RADIOS.length} emisoras en vivo del mundo`}
                     </h3>
-                    <span>{filteredRadios.length} en vivo</span>
+                    <span>{filteredRadios.length} en lista</span>
                   </div>
 
                   {filteredRadios.length === 0 ? (
@@ -2712,7 +2818,7 @@ export default function App() {
                     <div className="tv-radio-grid">
                       {filteredRadios.map((station) => {
                         const num =
-                          CHRISTIAN_RADIOS.findIndex((r) => r.id === station.id) + 1;
+                          christianItems.findIndex((r) => r.id === station.id) + 1;
                         const active = currentTrack?.id === station.id;
                         const pinned = isPinned('radio', station.id);
                         return (
@@ -2720,7 +2826,7 @@ export default function App() {
                             key={station.id}
                             className={`tv-radio-card ${active ? 'is-playing' : ''}`}
                             tabIndex={0}
-                            onClick={() => playTrack(station, CHRISTIAN_RADIOS, false)}
+                            onClick={() => playTrack(station, christianItems, false)}
                           >
                             <div className="tv-radio-card-art-wrap">
                               <div className="tv-radio-card-art">
@@ -2732,19 +2838,29 @@ export default function App() {
                                   onError={handleArtError}
                                 />
                               </div>
-                              <span className={`tv-radio-freq ${active && isPlaying ? 'live' : ''}`}>
-                                {active && isPlaying ? 'SONANDO' : `#${num}`}
-                              </span>
-                              <button
-                                className={`tv-radio-card-fav ${pinned ? 'is-fav' : ''}`}
-                                onClick={(e) => {
-                                  e.stopPropagation();
-                                  togglePinItem('radio', station.id, station.title);
-                                }}
-                                aria-label={pinned ? 'Desfijar de Biblioteca' : 'Fijar en Biblioteca'}
+                              <span
+                                className={`tv-radio-freq ${
+                                  active && isPlaying ? 'live' : station.isDailyEpisode ? 'live' : ''
+                                }`}
                               >
-                                {pinned ? <PinOff size={16} /> : <Pin size={16} />}
-                              </button>
+                                {active && isPlaying
+                                  ? 'SONANDO'
+                                  : station.isDailyEpisode
+                                    ? 'HOY'
+                                    : `#${num}`}
+                              </span>
+                              {!station.isDailyEpisode && (
+                                <button
+                                  className={`tv-radio-card-fav ${pinned ? 'is-fav' : ''}`}
+                                  onClick={(e) => {
+                                    e.stopPropagation();
+                                    togglePinItem('radio', station.id, station.title);
+                                  }}
+                                  aria-label={pinned ? 'Desfijar de Biblioteca' : 'Fijar en Biblioteca'}
+                                >
+                                  {pinned ? <PinOff size={16} /> : <Pin size={16} />}
+                                </button>
+                              )}
                             </div>
                             <div className="tv-radio-card-body">
                               <div className="tv-radio-card-name">{station.title}</div>
@@ -2817,7 +2933,9 @@ export default function App() {
                     Emisoras Cristianas
                   </h2>
                   <div style={{ color: 'var(--text-secondary)', fontSize: 13 }}>
-                    {CHRISTIAN_RADIOS.length} emisoras en vivo del mundo
+                    {dailyDevotional
+                      ? `Devocional del día + ${CHRISTIAN_RADIOS.length} emisoras en vivo`
+                      : `${CHRISTIAN_RADIOS.length} emisoras en vivo del mundo`}
                   </div>
                   {activeRadio && (
                     <div
@@ -2861,7 +2979,7 @@ export default function App() {
                     </div>
                   ) : filteredRadios.map((station) => {
                     const num =
-                      CHRISTIAN_RADIOS.findIndex((r) => r.id === station.id) + 1;
+                      christianItems.findIndex((r) => r.id === station.id) + 1;
                     const active = currentTrack?.id === station.id;
                     return (
                       <div
@@ -2869,20 +2987,27 @@ export default function App() {
                         className="track-row"
                         style={{ gap: 10 }}
                         onClick={() =>
-                          playTrack(station, CHRISTIAN_RADIOS, false)
+                          playTrack(station, christianItems, false)
                         }
                       >
                         <span
                           style={{
-                            width: 18,
+                            width: station.isDailyEpisode ? 34 : 18,
                             textAlign: 'center',
-                            fontSize: 13,
+                            fontSize: station.isDailyEpisode ? 10 : 13,
                             fontWeight: 700,
-                            color: active ? 'var(--accent)' : 'var(--text-secondary)',
+                            padding: station.isDailyEpisode ? '2px 5px' : undefined,
+                            borderRadius: station.isDailyEpisode ? 6 : undefined,
+                            background: station.isDailyEpisode ? 'rgba(250, 36, 60, 0.2)' : undefined,
+                            color: station.isDailyEpisode
+                              ? '#ff6b81'
+                              : active
+                                ? 'var(--accent)'
+                                : 'var(--text-secondary)',
                             flexShrink: 0,
                           }}
                         >
-                          {num}
+                          {station.isDailyEpisode ? 'HOY' : num}
                         </span>
                         <img
                           className="track-art"
@@ -4628,7 +4753,7 @@ export default function App() {
           >
             <SkipForward size={20} />
           </button>
-          {!currentTrack.streamUrl && duration > 0 && (
+          {!isLiveRadioTrack(currentTrack) && duration > 0 && (
             <div className="mini-player-progress" aria-hidden="true">
               <div
                 className="mini-player-progress-fill"
@@ -4752,7 +4877,7 @@ export default function App() {
             </div>
           </div>
 
-          {currentTrack.streamUrl ? (
+          {isLiveRadioTrack(currentTrack) ? (
             <div
               style={{
                 display: 'flex',
