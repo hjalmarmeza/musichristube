@@ -132,6 +132,25 @@ function findNext(
   candidates: HTMLElement[],
   dir: 'up' | 'down' | 'left' | 'right'
 ): HTMLElement | null {
+  // Lock Left/Right cleanly across the top header bar of native TV Radio
+  const tvRadioHeader = current.closest<HTMLElement>('.tv-radio-header');
+  if (tvRadioHeader && (dir === 'left' || dir === 'right')) {
+    const hdrItems = Array.from(
+      tvRadioHeader.querySelectorAll<HTMLElement>('button:not([disabled])')
+    ).sort((a, b) => a.getBoundingClientRect().left - b.getBoundingClientRect().left);
+    const curIdx = hdrItems.indexOf(current);
+    if (curIdx >= 0) {
+      const targetIdx = dir === 'right' ? curIdx + 1 : curIdx - 1;
+      return hdrItems[targetIdx] || current;
+    }
+  }
+
+  // From TV Radio header, ArrowDown lands predictably on the Hero "Escuchar" button
+  if (tvRadioHeader && dir === 'down') {
+    const heroPlay = document.querySelector<HTMLElement>('.tv-radio-hero-play');
+    if (heroPlay && isVisible(heroPlay)) return heroPlay;
+  }
+
   // Keep Left/Right strictly inside the floating bottom dock so it never jumps behind onto a list row
   const bottomNav = current.closest<HTMLElement>('.bottom-nav');
   if (bottomNav && (dir === 'left' || dir === 'right')) {
@@ -1050,6 +1069,39 @@ export function initTvNavigation() {
     observer.observe(document.body, { childList: true, subtree: true });
   }
 
+  // Guard against double-toggle on parent buttons (Heart, Pin, Guardar, Play/Pause, etc.)
+  // when both our keydown handler (.click()) and the browser's native Enter-to-click fire back-to-back.
+  let lastParentSyntheticClickEl: HTMLElement | null = null;
+  let lastParentSyntheticClickAt = 0;
+  document.addEventListener(
+    'click',
+    (ev: MouseEvent) => {
+      if (!lastParentSyntheticClickEl) return;
+      const now = Date.now();
+      if (now - lastParentSyntheticClickAt > 300) {
+        lastParentSyntheticClickEl = null;
+        return;
+      }
+      const clicked = ev.target as HTMLElement | null;
+      if (
+        clicked &&
+        (clicked === lastParentSyntheticClickEl || lastParentSyntheticClickEl.contains(clicked))
+      ) {
+        ev.preventDefault();
+        ev.stopImmediatePropagation();
+        lastParentSyntheticClickEl = null;
+      }
+    },
+    true
+  );
+
+  const triggerParentSafeClick = (el: HTMLElement) => {
+    lastParentSyntheticClickEl = null;
+    el.click();
+    lastParentSyntheticClickEl = el;
+    lastParentSyntheticClickAt = Date.now();
+  };
+
   window.addEventListener(
     'keydown',
     (e: KeyboardEvent) => {
@@ -1250,7 +1302,12 @@ export function initTvNavigation() {
       }
 
       // Remote OK / Enter triggers focused card, row, or icon button reliably on Tizen
-      if ((key === 'Enter' || code === 13) && active && active !== document.body) {
+      if (
+        (key === 'Enter' || e.code === 'Enter' || e.code === 'NumpadEnter' || code === 13) &&
+        !e.repeat &&
+        active &&
+        active !== document.body
+      ) {
         if (active.tagName === 'INPUT' || active.tagName === 'TEXTAREA') {
           return;
         }
@@ -1259,7 +1316,7 @@ export function initTvNavigation() {
         );
         e.preventDefault();
         e.stopPropagation();
-        active.click();
+        triggerParentSafeClick(active);
         if (closingGeo) {
           clearIframeTvFocus();
           [80, 220].forEach((ms) => {
