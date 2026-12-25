@@ -302,17 +302,71 @@ function attachGeoRadioIframeNav() {
       const style = doc.createElement('style');
       style.id = 'mct-tv-focus-style';
       style.textContent = `
-        .ambient-orb { display: none !important; }
-        .glass-panel,
-        .glass-effect,
-        .spatial-pill-nav,
-        .player-bar,
-        .mobile-nav {
+        /* TV Performance Shield: eliminate GPU-heavy blurs, infinite animations & canvas on Smart TVs */
+        .spatial-ambient-canvas,
+        .ambient-orb,
+        .spotlight-blur-bg,
+        #visualizer-canvas {
+          display: none !important;
+        }
+        /* Hide desktop-only legacy buttons unused on TV (power & sparkles) */
+        #btn-theme-toggle,
+        #btn-logout {
+          display: none !important;
+        }
+        html, body {
+          background: #090910 !important;
+        }
+        *, *::before, *::after {
           backdrop-filter: none !important;
           -webkit-backdrop-filter: none !important;
-        }
-        html, body, * {
           scroll-behavior: auto !important;
+        }
+        .spatial-pill-nav,
+        .dynamic-island,
+        .player-bar,
+        #filters-panel,
+        .mobile-nav {
+          background: rgba(16, 18, 28, 0.96) !important;
+          box-shadow: 0 8px 24px rgba(0, 0, 0, 0.55) !important;
+        }
+        .spotlight-card {
+          background: linear-gradient(135deg, rgba(22, 26, 40, 0.96), rgba(16, 18, 28, 0.96)) !important;
+          box-shadow: none !important;
+          transition: none !important;
+        }
+        .station-card,
+        .dial-station-card {
+          background: #141622 !important;
+          box-shadow: none !important;
+          transition: none !important;
+          will-change: auto !important;
+          contain: layout style paint;
+        }
+        .station-card {
+          content-visibility: auto;
+          contain-intrinsic-size: 230px;
+        }
+        .station-card:hover,
+        .dial-station-card:hover,
+        .genre-chip:hover {
+          transform: none !important;
+          box-shadow: none !important;
+        }
+        .card-play-overlay,
+        .btn-card-action,
+        .genre-chip,
+        .btn-tuner-toggle,
+        .spatial-view-btn {
+          box-shadow: none !important;
+          transition: none !important;
+        }
+        .pulse,
+        .dot-live,
+        .card-mini-eq span,
+        .d-eq-bar,
+        .status-indicator .pulse {
+          animation: none !important;
         }
         .mct-tv-focus {
           outline: 3px solid #ff4d6d !important;
@@ -369,6 +423,16 @@ function attachGeoRadioIframeNav() {
       `;
       doc.head.appendChild(style);
     }
+
+    // Remove the 60fps visualizer canvas on TV to free GPU memory (GeoRadio guards missing canvas cleanly)
+    try {
+      const vc = doc.getElementById('visualizer-canvas');
+      if (vc) {
+        vc.setAttribute('width', '0');
+        vc.setAttribute('height', '0');
+        vc.remove();
+      }
+    } catch {}
 
     const isVis = (el: HTMLElement, allowZeroOpacity = false): boolean => {
       const r = el.getBoundingClientRect();
