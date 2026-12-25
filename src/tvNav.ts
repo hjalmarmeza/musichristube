@@ -253,6 +253,16 @@ function attachGeoRadioIframeNav() {
     if ((win as unknown as { __mctTvBound?: boolean }).__mctTvBound) return;
     (win as unknown as { __mctTvBound?: boolean }).__mctTvBound = true;
 
+    // On TV, skip GeoRadio's redundant "Comenzar" welcome portal immediately
+    try {
+      const w = win as unknown as { dismissWelcomePortal?: () => void };
+      if (typeof w.dismissWelcomePortal === 'function') {
+        w.dismissWelcomePortal();
+      }
+      const portal = doc.getElementById('welcome-portal');
+      if (portal) portal.style.display = 'none';
+    } catch {}
+
     // Inject crisp focus ring inside GeoRadio without modifying GeoRadio repo
     if (!doc.getElementById('mct-tv-focus-style')) {
       const style = doc.createElement('style');
@@ -457,6 +467,10 @@ export function initTvNavigation() {
   const isTv = isTvEnvironment();
   if (isTv) {
     document.documentElement.classList.add('tv-mode');
+    // Same-origin sessionStorage flag lets GeoRadio open straight to stations (no "Comenzar" screen on TV)
+    try {
+      sessionStorage.setItem('georadio_portal_dismissed', '1');
+    } catch {}
     try {
       const tizenObj = (
         window as unknown as {
@@ -632,6 +646,11 @@ export function initTvNavigation() {
           setTvFocus(next);
         }
         return;
+      }
+
+      // Ensure GeoRadio iframe is bound even if user opens Radio quickly
+      if (document.querySelector('iframe[title="GeoRadio"]')) {
+        attachGeoRadioIframeNav();
       }
 
       // Remote OK / Enter triggers focused card, row, or icon button reliably on Tizen
