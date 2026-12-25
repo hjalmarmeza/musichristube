@@ -246,10 +246,10 @@ async function tick() {
       androidDownStreak = 0;
     } else {
       androidDownStreak += 1;
-      if (androidDownStreak >= 1 && !androidAlertedDown) {
+      if (androidDownStreak >= 2 && !androidAlertedDown) {
         androidAlertedDown = true;
         await sendTelegram(
-          `⚠️ *MusiChris: Puente Android desconectado*\nLleva ~5 min sin responder. Tus playlists guardadas siguen funcionando, pero las canciones nuevas no bajarán hasta ejecutar \`mct\` en tu Android.`
+          `⚠️ *MusiChris: Puente Android desconectado*\nLleva ~10 min sin responder. Tus playlists guardadas siguen funcionando, pero las canciones nuevas no bajarán hasta ejecutar \`mct\` en tu Android.`
         );
       }
     }

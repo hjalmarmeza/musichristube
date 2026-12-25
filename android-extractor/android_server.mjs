@@ -184,7 +184,7 @@ async function startAndroidBridgeWorker() {
     try {
       const pollRes = await fetch(
         `${ORACLE_URL}/android-poll?secret=${encodeURIComponent(SECRET)}`,
-        { signal: AbortSignal.timeout(32000) }
+        { signal: AbortSignal.timeout(28000) }
       );
 
       if (!announcedConnected && (pollRes.status === 200 || pollRes.status === 204)) {
@@ -258,7 +258,7 @@ async function startAndroidBridgeWorker() {
     } catch (err) {
       announcedConnected = false;
       console.warn(`[reconectando] ${err?.message || err}`);
-      await new Promise((r) => setTimeout(r, 2500));
+      await new Promise((r) => setTimeout(r, 1000));
     }
   }
 }

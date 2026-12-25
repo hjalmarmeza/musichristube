@@ -57,7 +57,7 @@ const androidPendingJobs = [];
 const androidActiveJobs = new Map();
 
 function isAndroidBridgeOnline() {
-  return Date.now() - lastAndroidPollMs < 40000;
+  return Date.now() - lastAndroidPollMs < 120000;
 }
 
 function flushPendingJobToWaiter() {
@@ -494,7 +494,7 @@ const requestHandler = async (req, res) => {
           res.end();
         } catch {}
       }
-    }, 25000);
+    }, 18000);
 
     req.on('close', () => {
       if (waitingPollRes === res) {
