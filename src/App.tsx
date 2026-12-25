@@ -747,6 +747,7 @@ export default function App() {
     readGeoRadioFavorites()
   );
   const [isTvMode] = useState<boolean>(() => detectTvMode());
+  const [tvHeroIdx, setTvHeroIdx] = useState(0);
 
   const updateGeoFavStations = (next: TvGeoFav[]) => {
     setGeoFavStations(next);
@@ -2244,7 +2245,156 @@ export default function App() {
         />
       ))}
 
-      {tab === 'home' && (
+      {tab === 'home' &&
+        (isTvMode ? (
+          <div className="tv-section-page">
+            <div className="tv-radio-header" style={{ marginBottom: 22 }}>
+              <div className="tv-radio-header-left">
+                <h1 className="tv-radio-title">Inicio</h1>
+              </div>
+              <BrandBadge />
+            </div>
+
+            {featuredTracks.length > 0 && (() => {
+              const heroTrack = featuredTracks[tvHeroIdx % featuredTracks.length];
+              const heroCurrent = currentTrack?.id === heroTrack.id;
+              const heroPlaying = heroCurrent && isPlaying;
+              return (
+                <section className="tv-home-hero">
+                  <img
+                    className="tv-home-hero-art"
+                    src={heroTrack.artwork}
+                    alt={heroTrack.title}
+                    onError={handleArtError}
+                  />
+                  <div className="tv-radio-hero-info">
+                    <div className="tv-radio-hero-badge">
+                      <span className="tv-radio-live-dot" />
+                      <span>DESTACADA PARA TI</span>
+                    </div>
+                    <h2 className="tv-radio-hero-title">{heroTrack.title}</h2>
+                    <p className="tv-radio-hero-sub">
+                      {heroTrack.artist} · {heroTrack.album}
+                    </p>
+                    <div className="tv-radio-hero-actions">
+                      <button
+                        className="tv-radio-hero-play"
+                        onClick={() => {
+                          if (heroCurrent) togglePlay();
+                          else playTrack(heroTrack, featuredTracks);
+                        }}
+                      >
+                        {heroPlaying ? (
+                          <Pause size={20} fill="currentColor" />
+                        ) : (
+                          <Play size={20} fill="currentColor" />
+                        )}
+                        <span>{heroPlaying ? 'Pausar' : 'Escuchar'}</span>
+                      </button>
+                      {featuredTracks.length > 1 && (
+                        <button
+                          className="tv-radio-hero-fav"
+                          onClick={() =>
+                            setTvHeroIdx((i) => (i + 1) % featuredTracks.length)
+                          }
+                        >
+                          <SkipForward size={18} />
+                          <span>Siguiente</span>
+                        </button>
+                      )}
+                    </div>
+                  </div>
+                </section>
+              );
+            })()}
+
+            {featuredTracks.length > 0 && (
+              <div className="tv-block">
+                <h2 className="tv-block-title">Sugerencias destacadas</h2>
+                <div className="tv-media-grid cols-4">
+                  {featuredTracks.slice(0, 8).map((track) => (
+                    <div
+                      key={track.id}
+                      className={`tv-media-card ${currentTrack?.id === track.id ? 'is-playing' : ''}`}
+                      tabIndex={0}
+                      onClick={() => playTrack(track, featuredTracks)}
+                    >
+                      <div className="tv-media-art">
+                        <img src={track.artwork} alt={track.title} onError={handleArtError} />
+                      </div>
+                      <div className="tv-media-name">{track.title}</div>
+                      <div className="tv-media-sub">{track.artist}</div>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            )}
+
+            {recent.length > 0 && (
+              <div className="tv-block">
+                <h2 className="tv-block-title">Escuchado recientemente</h2>
+                <div className="tv-media-grid cols-5">
+                  {recent.slice(0, 10).map((track) => (
+                    <div
+                      key={track.id}
+                      className={`tv-media-card ${currentTrack?.id === track.id ? 'is-playing' : ''}`}
+                      tabIndex={0}
+                      onClick={() => playTrack(track, recent)}
+                    >
+                      <div className="tv-media-art">
+                        <img src={track.artwork} alt={track.title} onError={handleArtError} />
+                      </div>
+                      <div className="tv-media-name">{track.title}</div>
+                      <div className="tv-media-sub">{track.artist}</div>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            )}
+
+            {homeLoading && homeTracks.length === 0 && (
+              <div className="tv-radio-state">
+                <Loader2 size={28} className="spin" />
+                <span>Cargando recomendaciones...</span>
+              </div>
+            )}
+
+            {!homeLoading && homeError && homeTracks.length === 0 && (
+              <div className="tv-radio-state">
+                <span>No se pudieron cargar recomendaciones. Revisa tu conexión.</span>
+                <button
+                  type="button"
+                  className="tv-radio-pill"
+                  onClick={() => loadHomeSuggestions(true)}
+                >
+                  Reintentar
+                </button>
+              </div>
+            )}
+
+            {homeTracks.length > 0 && (
+              <div className="tv-block">
+                <h2 className="tv-block-title">Para ti</h2>
+                <div className="tv-media-grid cols-5">
+                  {homeTracks.slice(0, 15).map((track) => (
+                    <div
+                      key={track.id}
+                      className={`tv-media-card ${currentTrack?.id === track.id ? 'is-playing' : ''}`}
+                      tabIndex={0}
+                      onClick={() => playTrack(track, homeTracks)}
+                    >
+                      <div className="tv-media-art">
+                        <img src={track.artwork} alt={track.title} onError={handleArtError} />
+                      </div>
+                      <div className="tv-media-name">{track.title}</div>
+                      <div className="tv-media-sub">{track.artist}</div>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            )}
+          </div>
+        ) : (
         <>
           <div className="page-header">
             <h1 className="page-title">Inicio</h1>
@@ -2358,11 +2508,72 @@ export default function App() {
             </div>
           )}
         </>
-      )}
+      ))}
 
       {tab === 'explore' && (
         <>
           {!christianRadioView ? (
+            isTvMode ? (
+              <div className="tv-section-page">
+                <div className="tv-radio-header" style={{ marginBottom: 22 }}>
+                  <div className="tv-radio-header-left">
+                    <h1 className="tv-radio-title">Explorar</h1>
+                  </div>
+                  <BrandBadge />
+                </div>
+
+                {/* Featured Christian Radios Banner inside Explorar (Apple TV style) */}
+                <section
+                  className="tv-explore-banner"
+                  tabIndex={0}
+                  onClick={() => {
+                    setChristianRadioView(true);
+                    setRadioFilter('');
+                  }}
+                >
+                  <div className="tv-explore-banner-art">
+                    <img
+                      src={CHRISTIAN_RADIOS[0].artwork}
+                      alt="Emisoras Cristianas"
+                      onError={handleArtError}
+                    />
+                  </div>
+                  <div className="tv-radio-hero-info">
+                    <div className="tv-radio-hero-badge">
+                      <Radio size={14} />
+                      <span>EN VIVO · {CHRISTIAN_RADIOS.length} EMISORAS DEL MUNDO</span>
+                    </div>
+                    <h2 className="tv-radio-hero-title">Emisoras Cristianas</h2>
+                    <p className="tv-radio-hero-sub">
+                      MusiChris Studio Radio, Bethel, BBN y estaciones de alabanza 24/7
+                    </p>
+                    <div className="tv-radio-hero-actions">
+                      <span className="tv-radio-hero-play">
+                        <Play size={19} fill="currentColor" />
+                        <span>Abrir emisoras</span>
+                      </span>
+                    </div>
+                  </div>
+                </section>
+
+                <div className="tv-block">
+                  <h2 className="tv-block-title">Explorar por género</h2>
+                  <div className="tv-genre-grid">
+                    {GENRES.filter((g) => !g.isRadioList).map((g) => (
+                      <div
+                        key={g.name}
+                        className="genre-card tv-genre-card"
+                        style={{ background: g.color }}
+                        tabIndex={0}
+                        onClick={() => openGenre(g.query, g.name)}
+                      >
+                        <span>{g.name}</span>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              </div>
+            ) : (
             <>
               <div className="page-header">
                 <h1 className="page-title">Explorar</h1>
@@ -2411,6 +2622,7 @@ export default function App() {
                 </div>
               </div>
             </>
+            )
           ) : (() => {
             const filteredRadios = CHRISTIAN_RADIOS.filter(
               (r) =>
@@ -2420,6 +2632,108 @@ export default function App() {
             const activeRadio = CHRISTIAN_RADIOS.find(
               (r) => r.id === currentTrack?.id
             );
+            if (isTvMode) {
+              return (
+                <div className="tv-section-page">
+                  <div className="tv-radio-header" style={{ marginBottom: 18 }}>
+                    <div className="tv-radio-header-left">
+                      <button
+                        className="tv-radio-pill"
+                        onClick={() => setChristianRadioView(false)}
+                      >
+                        <ChevronLeft size={18} />
+                        <span>Explorar</span>
+                      </button>
+                      <h1 className="tv-radio-title" style={{ marginLeft: 4 }}>
+                        Emisoras Cristianas
+                      </h1>
+                    </div>
+                    <BrandBadge />
+                  </div>
+
+                  <div className="tv-radio-search-bar">
+                    <Search size={20} color="rgba(255,255,255,0.6)" />
+                    <input
+                      type="text"
+                      placeholder="Buscar emisora o país..."
+                      value={radioFilter}
+                      onChange={(e) => setRadioFilter(e.target.value)}
+                    />
+                    {radioFilter && (
+                      <button
+                        type="button"
+                        className="tv-radio-clear-btn"
+                        onClick={() => setRadioFilter('')}
+                        aria-label="Limpiar búsqueda"
+                      >
+                        <X size={18} />
+                      </button>
+                    )}
+                  </div>
+
+                  <div className="tv-radio-section-head">
+                    <h3>
+                      {activeRadio
+                        ? `Sonando: ${activeRadio.title}`
+                        : `${CHRISTIAN_RADIOS.length} emisoras en vivo del mundo`}
+                    </h3>
+                    <span>{filteredRadios.length} en vivo</span>
+                  </div>
+
+                  {filteredRadios.length === 0 ? (
+                    <div className="tv-radio-state">
+                      <span>No se encontraron emisoras para “{radioFilter.trim()}”.</span>
+                    </div>
+                  ) : (
+                    <div className="tv-radio-grid">
+                      {filteredRadios.map((station) => {
+                        const num =
+                          CHRISTIAN_RADIOS.findIndex((r) => r.id === station.id) + 1;
+                        const active = currentTrack?.id === station.id;
+                        const pinned = isPinned('radio', station.id);
+                        return (
+                          <div
+                            key={station.id}
+                            className={`tv-radio-card ${active ? 'is-playing' : ''}`}
+                            tabIndex={0}
+                            onClick={() => playTrack(station, CHRISTIAN_RADIOS, false)}
+                          >
+                            <div className="tv-radio-card-art-wrap">
+                              <div className="tv-radio-card-art">
+                                <img
+                                  src={station.artwork}
+                                  alt={station.title}
+                                  loading="lazy"
+                                  className="tv-radio-art-img card"
+                                  onError={handleArtError}
+                                />
+                              </div>
+                              <span className={`tv-radio-freq ${active && isPlaying ? 'live' : ''}`}>
+                                {active && isPlaying ? 'SONANDO' : `#${num}`}
+                              </span>
+                              <button
+                                className={`tv-radio-card-fav ${pinned ? 'is-fav' : ''}`}
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  togglePinItem('radio', station.id, station.title);
+                                }}
+                                aria-label={pinned ? 'Desfijar de Biblioteca' : 'Fijar en Biblioteca'}
+                              >
+                                {pinned ? <PinOff size={16} /> : <Pin size={16} />}
+                              </button>
+                            </div>
+                            <div className="tv-radio-card-body">
+                              <div className="tv-radio-card-name">{station.title}</div>
+                              <div className="tv-radio-card-meta">{station.artist}</div>
+                            </div>
+                          </div>
+                        );
+                      })}
+                    </div>
+                  )}
+                </div>
+              );
+            }
             return (
               <div className="section">
                 <div
@@ -2653,6 +2967,197 @@ export default function App() {
       {tab === 'library' && (
         <>
           {libSection === 'menu' ? (
+            isTvMode ? (
+              <div className="tv-section-page">
+                <div className="tv-radio-header" style={{ marginBottom: 22 }}>
+                  <div className="tv-radio-header-left">
+                    <h1 className="tv-radio-title">Biblioteca</h1>
+                  </div>
+                  <BrandBadge />
+                </div>
+
+                {/* Apple TV 5-tile quick category grid */}
+                <div className="tv-lib-tiles">
+                  <button className="tv-lib-tile" onClick={() => setLibSection('playlists')}>
+                    <span className="tv-lib-tile-icon"><ListMusic size={28} /></span>
+                    <span className="tv-lib-tile-name">Playlists</span>
+                    <span className="tv-lib-tile-count">{playlists.length} listas</span>
+                  </button>
+                  <button className="tv-lib-tile" onClick={() => setLibSection('favorites')}>
+                    <span className="tv-lib-tile-icon"><Heart size={28} /></span>
+                    <span className="tv-lib-tile-name">Favoritas</span>
+                    <span className="tv-lib-tile-count">{favorites.length} canciones</span>
+                  </button>
+                  <button className="tv-lib-tile" onClick={() => setLibSection('artists')}>
+                    <span className="tv-lib-tile-icon"><Mic2 size={28} /></span>
+                    <span className="tv-lib-tile-name">Artistas</span>
+                    <span className="tv-lib-tile-count">{uniqueArtists.length} artistas</span>
+                  </button>
+                  <button className="tv-lib-tile" onClick={() => setLibSection('albums')}>
+                    <span className="tv-lib-tile-icon"><Disc size={28} /></span>
+                    <span className="tv-lib-tile-name">Álbumes</span>
+                    <span className="tv-lib-tile-count">{uniqueAlbums.length} álbumes</span>
+                  </button>
+                  <button className="tv-lib-tile" onClick={() => setLibSection('songs')}>
+                    <span className="tv-lib-tile-icon"><Music size={28} /></span>
+                    <span className="tv-lib-tile-name">Canciones</span>
+                    <span className="tv-lib-tile-count">Tu música</span>
+                  </button>
+                </div>
+
+                {(() => {
+                  const pinnedPlaylists = pinnedItems
+                    .filter((item) => item.kind === 'playlist')
+                    .map((item) => playlists.find((p) => p.id === item.id))
+                    .filter((pl): pl is Playlist => Boolean(pl));
+
+                  const pinnedChristianRadios = pinnedItems
+                    .filter((item) => item.kind === 'radio')
+                    .map((item) => CHRISTIAN_RADIOS.find((r) => r.id === item.id))
+                    .filter((r): r is Track => Boolean(r));
+
+                  const seenUrls = new Set<string>();
+                  const combinedRadios: {
+                    track: Track;
+                    source: 'christian' | 'geo';
+                    removeId: string;
+                  }[] = [];
+
+                  pinnedChristianRadios.forEach((track) => {
+                    const key = (track.streamUrl || track.id).toLowerCase();
+                    if (!seenUrls.has(key)) {
+                      seenUrls.add(key);
+                      combinedRadios.push({ track, source: 'christian', removeId: track.id });
+                    }
+                  });
+                  geoFavStations.forEach((station) => {
+                    const track = geoFavToTrack(station);
+                    const key = (track.streamUrl || track.id).toLowerCase();
+                    if (!seenUrls.has(key)) {
+                      seenUrls.add(key);
+                      combinedRadios.push({ track, source: 'geo', removeId: station.stationuuid });
+                    }
+                  });
+                  const combinedTracks = combinedRadios.map((r) => r.track);
+
+                  return (
+                    <>
+                      {pinnedPlaylists.length > 0 && (
+                        <div className="tv-block">
+                          <h2 className="tv-block-title">Playlists fijadas ({pinnedPlaylists.length})</h2>
+                          <div className="tv-media-grid cols-4">
+                            {pinnedPlaylists.map((playlist) => {
+                              const covers = playlist.tracks.slice(0, 4);
+                              return (
+                                <div
+                                  key={playlist.id}
+                                  className="tv-media-card"
+                                  tabIndex={0}
+                                  onClick={() => {
+                                    setPlaylistTrackFilter('');
+                                    setLibSection('playlists');
+                                    setSelectedPlaylistId(playlist.id);
+                                  }}
+                                >
+                                  <div className="tv-media-art">
+                                    {covers.length === 0 ? (
+                                      <div className="tv-media-art-empty"><ListMusic size={44} /></div>
+                                    ) : (
+                                      <img src={covers[0].artwork} alt={playlist.name} onError={handleArtError} />
+                                    )}
+                                  </div>
+                                  <div className="tv-media-name">{playlist.name}</div>
+                                  <div className="tv-media-sub">{playlist.tracks.length} canciones</div>
+                                </div>
+                              );
+                            })}
+                          </div>
+                        </div>
+                      )}
+
+                      {combinedRadios.length > 0 && (
+                        <div className="tv-block">
+                          <h2 className="tv-block-title">Radios favoritas ({combinedRadios.length})</h2>
+                          <div className="tv-radio-grid">
+                            {combinedRadios.map(({ track, source, removeId }) => {
+                              const active = currentTrack?.id === track.id;
+                              return (
+                                <div
+                                  key={`${source}-${removeId}`}
+                                  className={`tv-radio-card ${active ? 'is-playing' : ''}`}
+                                  tabIndex={0}
+                                  onClick={() => playTrack(track, combinedTracks, false)}
+                                >
+                                  <div className="tv-radio-card-art-wrap">
+                                    <div className="tv-radio-card-art">
+                                      <img
+                                        src={track.artwork}
+                                        alt={track.title}
+                                        className="tv-radio-art-img card"
+                                        onError={handleArtError}
+                                      />
+                                    </div>
+                                    <span className={`tv-radio-freq ${active && isPlaying ? 'live' : ''}`}>
+                                      {active && isPlaying ? 'SONANDO' : 'EN VIVO'}
+                                    </span>
+                                    <button
+                                      className="tv-radio-card-fav is-fav"
+                                      onClick={(e) => {
+                                        e.stopPropagation();
+                                        if (source === 'christian') {
+                                          togglePinItem('radio', removeId, track.title);
+                                        } else {
+                                          removeGeoFavStation(removeId, track.title);
+                                        }
+                                      }}
+                                      aria-label={`Quitar ${track.title} de radios favoritas`}
+                                    >
+                                      <X size={16} />
+                                    </button>
+                                  </div>
+                                  <div className="tv-radio-card-body">
+                                    <div className="tv-radio-card-name">{track.title}</div>
+                                    <div className="tv-radio-card-meta">
+                                      {active ? 'Sonando ahora' : 'Radio en vivo'}
+                                    </div>
+                                  </div>
+                                </div>
+                              );
+                            })}
+                          </div>
+                        </div>
+                      )}
+                    </>
+                  );
+                })()}
+
+                <div className="tv-block">
+                  <h2 className="tv-block-title">Recientes</h2>
+                  {recent.length === 0 ? (
+                    <div className="tv-radio-state">
+                      <span>Tus canciones reproducidas aparecerán aquí.</span>
+                    </div>
+                  ) : (
+                    <div className="tv-media-grid cols-4">
+                      {recent.slice(0, 12).map((track) => (
+                        <div
+                          key={track.id}
+                          className={`tv-media-card ${currentTrack?.id === track.id ? 'is-playing' : ''}`}
+                          tabIndex={0}
+                          onClick={() => playTrack(track, recent)}
+                        >
+                          <div className="tv-media-art">
+                            <img src={track.artwork} alt={track.title} onError={handleArtError} />
+                          </div>
+                          <div className="tv-media-name">{track.title}</div>
+                          <div className="tv-media-sub">{track.artist}</div>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                </div>
+              </div>
+            ) : (
             <>
               <div className="page-header">
                 <h1 className="page-title">Biblioteca</h1>
@@ -2987,6 +3492,7 @@ export default function App() {
                 </div>
               </div>
             </>
+            )
           ) : (
             <div className="section">
               <div

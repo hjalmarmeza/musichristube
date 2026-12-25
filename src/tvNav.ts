@@ -15,6 +15,8 @@ const FOCUSABLE_SELECTOR = [
   '.modal-btn',
   '.mini-player',
   '.tv-radio-card',
+  '.tv-media-card',
+  '.tv-explore-banner',
 ].join(',');
 
 const OVERLAY_SELECTORS = [

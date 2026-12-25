@@ -2162,3 +2162,218 @@ button:focus-visible,
 .tv-mode .tv-radio-picker-btn {
   scroll-margin: 90px 28px 130px 28px;
 }
+
+/* ==========================================================================
+   APPLE TV UNIFIED SECTIONS: INICIO, EXPLORAR (+ CRISTIANAS), BIBLIOTECA
+   TV Mode Only — Mobile (< 900px / !isTvMode) stays 100% untouched
+   ========================================================================== */
+.tv-section-page {
+  padding: 28px 40px 160px;
+  max-width: 1480px;
+  margin: 0 auto;
+}
+
+.tv-block {
+  margin-bottom: 34px;
+}
+
+.tv-block-title {
+  margin: 0 0 16px;
+  font-size: 25px;
+  font-weight: 700;
+  letter-spacing: -0.015em;
+  color: #ffffff;
+}
+
+.tv-home-hero,
+.tv-explore-banner {
+  display: flex;
+  align-items: center;
+  gap: 32px;
+  padding: 28px 34px;
+  border-radius: 28px;
+  background: linear-gradient(135deg, #1b2238 0%, #151725 58%, #281423 100%);
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  margin-bottom: 34px;
+}
+
+.tv-explore-banner {
+  background: linear-gradient(135deg, #5d193d 0%, #9b1d45 55%, #2b1647 100%);
+  cursor: pointer;
+}
+
+.tv-home-hero-art,
+.tv-explore-banner-art {
+  width: 164px;
+  height: 164px;
+  flex-shrink: 0;
+  border-radius: 22px;
+  overflow: hidden;
+  background: #10121b;
+  border: 1px solid rgba(255, 255, 255, 0.14);
+}
+
+.tv-home-hero-art {
+  object-fit: cover;
+}
+
+.tv-explore-banner-art img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+
+.tv-media-grid {
+  display: grid;
+  gap: 20px;
+}
+
+.tv-media-grid.cols-4 {
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+}
+
+.tv-media-grid.cols-5 {
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+}
+
+@media (max-width: 1180px) {
+  .tv-media-grid.cols-5 {
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+  }
+}
+
+.tv-media-card {
+  display: flex;
+  flex-direction: column;
+  padding: 12px 12px 16px;
+  border-radius: 22px;
+  background: #141724;
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  cursor: pointer;
+  contain: layout style paint;
+  content-visibility: auto;
+  contain-intrinsic-size: 260px;
+}
+
+.tv-media-card.is-playing {
+  border-color: rgba(255, 77, 109, 0.72);
+  background: #1e1726;
+}
+
+.tv-media-art {
+  width: 100%;
+  aspect-ratio: 1 / 1;
+  border-radius: 16px;
+  overflow: hidden;
+  background: #1c2030;
+  margin-bottom: 12px;
+}
+
+.tv-media-art img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+
+.tv-media-art-empty {
+  width: 100%;
+  height: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  color: rgba(255, 255, 255, 0.4);
+}
+
+.tv-media-name {
+  font-size: 18px;
+  font-weight: 700;
+  color: #ffffff;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.tv-media-sub {
+  margin-top: 4px;
+  font-size: 14px;
+  color: rgba(255, 255, 255, 0.62);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.tv-genre-grid {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 20px;
+}
+
+.tv-genre-card {
+  height: 158px;
+  border-radius: 22px;
+  padding: 22px;
+  font-size: 24px;
+  font-weight: 800;
+  display: flex;
+  align-items: flex-end;
+  justify-content: flex-start;
+  cursor: pointer;
+}
+
+.tv-lib-tiles {
+  display: grid;
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+  gap: 18px;
+  margin-bottom: 34px;
+}
+
+.tv-lib-tile {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 6px;
+  padding: 20px 22px;
+  border-radius: 22px;
+  background: #151826;
+  border: 1px solid rgba(255, 255, 255, 0.1);
+  color: #ffffff;
+  cursor: pointer;
+  text-align: left;
+}
+
+.tv-lib-tile-icon {
+  width: 50px;
+  height: 50px;
+  border-radius: 15px;
+  background: rgba(255, 77, 109, 0.18);
+  color: #ff6b85;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  margin-bottom: 6px;
+}
+
+.tv-lib-tile-name {
+  font-size: 20px;
+  font-weight: 700;
+}
+
+.tv-lib-tile-count {
+  font-size: 14px;
+  color: rgba(255, 255, 255, 0.58);
+}
+
+.tv-mode .tv-media-card.tv-focus,
+.tv-mode .tv-genre-card.tv-focus,
+.tv-mode .tv-lib-tile.tv-focus,
+.tv-mode .tv-explore-banner.tv-focus {
+  transform: scale(1.03);
+  border-color: #ff4d6d;
+}
+
+.tv-mode .tv-media-card,
+.tv-mode .tv-genre-card,
+.tv-mode .tv-lib-tile,
+.tv-mode .tv-explore-banner {
+  scroll-margin: 90px 28px 130px 28px;
+}
