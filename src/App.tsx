@@ -184,6 +184,14 @@ const CHRISTIAN_RADIOS: Track[] = [
     streamUrl: 'https://stream.zeno.fm/0p5vktwgq8quv',
   },
   {
+    id: 'rad-en-contacto',
+    title: 'Radio Cadena En Contacto',
+    artist: 'EE. UU. · Enseñanzas bíblicas 24/7',
+    album: 'Emisora en vivo',
+    artwork: 'https://cdn-radiotime-logos.tunein.com/s178021g.png',
+    streamUrl: 'https://playerservices.streamtheworld.com/api/livestream-redirect/RCEC_SC',
+  },
+  {
     id: 'rad-alabanza',
     title: 'Alabanza Radio',
     artist: 'Rep. Dominicana · Adoración',
