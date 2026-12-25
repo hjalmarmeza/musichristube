@@ -1061,6 +1061,7 @@ export function initTvNavigation() {
           return;
         }
         if (dir === 'down' && active?.closest('.georadio-overlay')) {
+          attachGeoRadioIframeNav();
           const iframe = document.querySelector<HTMLIFrameElement>('iframe[title="GeoRadio"]');
           if (iframe) {
             try {
@@ -1103,15 +1104,17 @@ export function initTvNavigation() {
                       );
                 if (target) {
                   clearParentTvFocus();
-                  iframe.focus();
+                  try { iframe.focus(); } catch {}
+                  try { iwin.focus(); } catch {}
                   idoc.querySelectorAll('.mct-tv-focus').forEach((n) => n.classList.remove('mct-tv-focus'));
                   target.classList.add('mct-tv-focus');
-                  target.focus();
+                  try { target.focus({ preventScroll: true }); } catch { target.focus(); }
                   return;
                 }
               }
             } catch {}
           }
+          return;
         }
         const next = findNext(active, candidates, dir);
         if (next) {
