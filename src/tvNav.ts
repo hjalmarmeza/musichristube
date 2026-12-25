@@ -87,7 +87,7 @@ function setTvFocus(el: HTMLElement) {
     el.focus();
   }
   try {
-    el.scrollIntoView({ block: 'nearest', inline: 'nearest', behavior: 'smooth' });
+    el.scrollIntoView({ block: 'nearest', inline: 'nearest' });
   } catch {
     el.scrollIntoView(false);
   }
@@ -296,7 +296,7 @@ function attachGeoRadioIframeNav() {
         el.focus();
       }
       try {
-        el.scrollIntoView({ block: 'nearest', inline: 'nearest', behavior: 'smooth' });
+        el.scrollIntoView({ block: 'nearest', inline: 'nearest' });
       } catch {
         el.scrollIntoView(false);
       }
@@ -453,11 +453,6 @@ export function initTvNavigation() {
     } catch {}
   }
 
-  const syncFocusable = () => {
-    if (!document.documentElement.classList.contains('tv-mode')) return;
-    getCandidates(getActiveScope());
-  };
-
   let lastScope: HTMLElement | null = null;
   const ensureInitialFocus = () => {
     if (!document.documentElement.classList.contains('tv-mode')) return;
@@ -486,13 +481,17 @@ export function initTvNavigation() {
 
   if (isTv) {
     window.setTimeout(ensureInitialFocus, 2800);
+    let mutTimer: number | null = null;
     const observer = new MutationObserver(() => {
-      syncFocusable();
-      attachGeoRadioIframeNav();
-      const scope = getActiveScope();
-      if (scope !== lastScope) {
-        window.setTimeout(ensureInitialFocus, 80);
-      }
+      if (mutTimer !== null) return;
+      mutTimer = window.setTimeout(() => {
+        mutTimer = null;
+        attachGeoRadioIframeNav();
+        const scope = getActiveScope();
+        if (scope !== lastScope) {
+          ensureInitialFocus();
+        }
+      }, 180);
     });
     observer.observe(document.body, { childList: true, subtree: true });
   }

@@ -1251,22 +1251,17 @@ body {
 @media (min-width: 900px) {
   html,
   body {
-    background:
-      radial-gradient(90% 60% at 15% 0%, rgba(58, 76, 165, 0.22) 0%, transparent 55%),
-      radial-gradient(75% 55% at 90% 10%, rgba(250, 36, 60, 0.14) 0%, transparent 55%),
-      linear-gradient(180deg, #0c0e18 0%, #07070a 60%, #050507 100%);
-    background-attachment: fixed;
-  }
-
-  .georadio-overlay {
-    max-width: 100%;
+    background: #090b12;
   }
 
   .app-shell {
     max-width: 100%;
     width: 100%;
     padding: calc(24px + var(--safe-top)) 56px calc(172px + var(--safe-bottom));
-    background: transparent;
+    background:
+      radial-gradient(90% 45% at 15% 0%, rgba(58, 76, 165, 0.20) 0%, transparent 60%),
+      radial-gradient(75% 40% at 90% 5%, rgba(250, 36, 60, 0.12) 0%, transparent 55%),
+      #090b12;
   }
 
   .page-header {
@@ -1431,6 +1426,8 @@ body {
 
   .hero-ambient-bg {
     inset: -32px -56px -18px;
+    filter: blur(26px) saturate(1.3) brightness(0.38);
+    opacity: 0.55;
   }
 
   .collage-lg {
@@ -1446,6 +1443,10 @@ body {
     padding: 10px 22px 10px 14px;
     border-radius: 30px;
     gap: 16px;
+    background: rgba(28, 28, 34, 0.94);
+    backdrop-filter: none;
+    -webkit-backdrop-filter: none;
+    box-shadow: 0 8px 20px rgba(0, 0, 0, 0.45);
   }
 
   .mini-player img {
@@ -1460,6 +1461,10 @@ body {
     height: 70px;
     bottom: calc(20px + var(--safe-bottom));
     border-radius: 35px;
+    background: rgba(24, 24, 30, 0.95);
+    backdrop-filter: none;
+    -webkit-backdrop-filter: none;
+    box-shadow: 0 8px 20px rgba(0, 0, 0, 0.45);
   }
 
   .nav-item {
@@ -1479,6 +1484,10 @@ body {
     justify-content: center;
   }
 
+  .full-player-backdrop {
+    filter: blur(28px) saturate(1.3) brightness(0.42);
+  }
+
   .full-player-art {
     max-height: min(50vh, 440px);
     border-radius: 22px;
@@ -1487,15 +1496,19 @@ body {
   .full-player-handle {
     display: none;
   }
+
+  .georadio-overlay {
+    max-width: 100%;
+  }
 }
 
-/* Clear remote-control D-pad focus ring on TV */
+/* Clear, lightweight remote-control D-pad focus ring on TV */
 button:focus-visible,
 [tabindex]:focus-visible,
 .tv-mode .tv-focus {
   outline: 3px solid #ff4d6d !important;
   outline-offset: 2px;
-  box-shadow: 0 0 0 5px rgba(250, 36, 60, 0.28), 0 10px 26px rgba(0, 0, 0, 0.45);
+  box-shadow: 0 0 0 4px rgba(250, 36, 60, 0.25);
   border-radius: 12px;
 }
 
@@ -1516,6 +1529,5 @@ button:focus-visible,
 .tv-mode .card-square.tv-focus,
 .tv-mode .genre-card.tv-focus,
 .tv-mode .pinned-card.tv-focus {
-  transform: scale(1.04);
-  transition: transform 160ms ease, box-shadow 160ms ease;
+  transform: scale(1.025);
 }
