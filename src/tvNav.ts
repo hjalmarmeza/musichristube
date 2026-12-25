@@ -646,6 +646,41 @@ function attachGeoRadioIframeNav() {
       focusRadioTabAfterReturn();
     };
 
+    // Guard against double-toggle on buttons when BOTH our keydown handler (.click())
+    // and the browser's native Enter/OK activation fire back-to-back on the same button.
+    let lastSyntheticClickEl: HTMLElement | null = null;
+    let lastSyntheticClickAt = 0;
+    doc.addEventListener(
+      'click',
+      (ev: MouseEvent) => {
+        if (!lastSyntheticClickEl) return;
+        const now = Date.now();
+        if (now - lastSyntheticClickAt > 300) {
+          lastSyntheticClickEl = null;
+          return;
+        }
+        const clicked = ev.target as HTMLElement | null;
+        if (
+          clicked &&
+          (clicked === lastSyntheticClickEl || lastSyntheticClickEl.contains(clicked))
+        ) {
+          ev.preventDefault();
+          ev.stopImmediatePropagation();
+          lastSyntheticClickEl = null;
+        }
+      },
+      true
+    );
+
+    const triggerSafeClick = (el: HTMLElement) => {
+      // Clear guard first so this synthetic click itself passes cleanly
+      lastSyntheticClickEl = null;
+      el.click();
+      // Then block any duplicate native Enter-to-click firing within 300ms
+      lastSyntheticClickEl = el;
+      lastSyntheticClickAt = Date.now();
+    };
+
     // Track #filters-panel ("Sintonizador Mundial") opening/closing so remote lands straight on #country-select
     let lastTriggerBeforeFilters: HTMLElement | null = null;
     const filtersPanelEl = doc.getElementById('filters-panel');
@@ -800,7 +835,7 @@ function attachGeoRadioIframeNav() {
             if (tInText || tInSelect) return;
             e.preventDefault();
             e.stopPropagation();
-            target.click();
+            triggerSafeClick(target);
             return;
           }
         }
