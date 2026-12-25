@@ -98,6 +98,31 @@ function findNext(
   candidates: HTMLElement[],
   dir: 'up' | 'down' | 'left' | 'right'
 ): HTMLElement | null {
+  // Keep Left/Right strictly inside the floating bottom dock so it never jumps behind onto a list row
+  const bottomNav = current.closest<HTMLElement>('.bottom-nav');
+  if (bottomNav && (dir === 'left' || dir === 'right')) {
+    const navBtns = Array.from(bottomNav.querySelectorAll<HTMLElement>('button:not([disabled])'));
+    const curIdx = navBtns.indexOf(current);
+    if (curIdx >= 0) {
+      const targetIdx = dir === 'right' ? curIdx + 1 : curIdx - 1;
+      return navBtns[targetIdx] || current;
+    }
+  }
+
+  // Keep Left/Right inside the floating mini-player bar
+  const miniBar = current.closest<HTMLElement>('.mini-player');
+  if (miniBar && (dir === 'left' || dir === 'right')) {
+    const miniItems = [
+      miniBar,
+      ...Array.from(miniBar.querySelectorAll<HTMLElement>('button:not([disabled])')),
+    ];
+    const curIdx = miniItems.indexOf(current);
+    if (curIdx >= 0) {
+      const targetIdx = dir === 'right' ? curIdx + 1 : curIdx - 1;
+      return miniItems[targetIdx] || current;
+    }
+  }
+
   // Make stepping into and out of track-row action buttons (Pin / Heart / +) instant & predictable
   if (dir === 'right' && current.classList.contains('track-row')) {
     const innerBtns = candidates.filter(
