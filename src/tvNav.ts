@@ -122,6 +122,16 @@ function setTvFocus(el: HTMLElement) {
   } catch {
     el.focus();
   }
+  // When focusing any top-of-page hero/header/category control, always reveal the FULL top of the page (y = 0)
+  // so page titles and top halves of cinematic hero banners never stay clipped above the viewport!
+  if (
+    el.closest('.tv-home-hero, .tv-radio-hero, .tv-explore-banner, .tv-radio-header, .tv-lib-tiles')
+  ) {
+    window.scrollTo(0, 0);
+    document.documentElement.scrollTop = 0;
+    document.body.scrollTop = 0;
+    return;
+  }
   try {
     el.scrollIntoView({ block: 'nearest', inline: 'nearest' });
   } catch {
@@ -1261,6 +1271,11 @@ export function initTvNavigation() {
         const next = findNext(active, candidates, dir);
         if (next) {
           setTvFocus(next);
+        } else if (dir === 'up') {
+          // At the very top focusable control of any view, always scroll cleanly back to y = 0
+          window.scrollTo(0, 0);
+          document.documentElement.scrollTop = 0;
+          document.body.scrollTop = 0;
         }
         return;
       }

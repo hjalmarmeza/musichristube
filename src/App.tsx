@@ -2260,20 +2260,22 @@ export default function App() {
               const heroCurrent = currentTrack?.id === heroTrack.id;
               const heroPlaying = heroCurrent && isPlaying;
               return (
-                <section className="tv-home-hero">
-                  <img
-                    className="tv-home-hero-art"
-                    src={heroTrack.artwork}
-                    alt={heroTrack.title}
-                    onError={handleArtError}
-                  />
-                  <div className="tv-radio-hero-info">
+                <section className="tv-home-hero tv-hero-cinema">
+                  <div className="tv-hero-backdrop" aria-hidden="true">
+                    <img
+                      src={heroTrack.artwork}
+                      alt=""
+                      onError={handleArtError}
+                    />
+                    <div className="tv-hero-scrim" />
+                  </div>
+                  <div className="tv-hero-content">
                     <div className="tv-radio-hero-badge">
                       <span className="tv-radio-live-dot" />
                       <span>DESTACADA PARA TI</span>
                     </div>
-                    <h2 className="tv-radio-hero-title">{heroTrack.title}</h2>
-                    <p className="tv-radio-hero-sub">
+                    <h2 className="tv-hero-cinema-title">{heroTrack.title}</h2>
+                    <p className="tv-hero-cinema-sub">
                       {heroTrack.artist} · {heroTrack.album}
                     </p>
                     <div className="tv-radio-hero-actions">
@@ -2303,6 +2305,18 @@ export default function App() {
                         </button>
                       )}
                     </div>
+                    {featuredTracks.length > 1 && (
+                      <div className="tv-hero-dots" aria-hidden="true">
+                        {featuredTracks.slice(0, 8).map((ft, di) => (
+                          <span
+                            key={ft.id}
+                            className={`tv-hero-dot ${
+                              di === tvHeroIdx % featuredTracks.length ? 'active' : ''
+                            }`}
+                          />
+                        ))}
+                      </div>
+                    )}
                   </div>
                 </section>
               );
@@ -2312,7 +2326,7 @@ export default function App() {
               <div className="tv-block">
                 <h2 className="tv-block-title">Sugerencias destacadas</h2>
                 <div className="tv-media-grid cols-4">
-                  {featuredTracks.slice(0, 8).map((track) => (
+                  {featuredTracks.slice(0, 4).map((track) => (
                     <div
                       key={track.id}
                       className={`tv-media-card ${currentTrack?.id === track.id ? 'is-playing' : ''}`}
@@ -2376,7 +2390,9 @@ export default function App() {
               <div className="tv-block">
                 <h2 className="tv-block-title">Para ti</h2>
                 <div className="tv-media-grid cols-5">
-                  {homeTracks.slice(0, 15).map((track) => (
+                  {homeTracks
+                    .slice(0, Math.max(5, Math.floor(Math.min(homeTracks.length, 15) / 5) * 5))
+                    .map((track) => (
                     <div
                       key={track.id}
                       className={`tv-media-card ${currentTrack?.id === track.id ? 'is-playing' : ''}`}
