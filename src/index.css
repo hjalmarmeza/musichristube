@@ -1704,17 +1704,17 @@ button:focus-visible,
 }
 
 .tv-radio-hero-art {
-  width: 132px;
-  height: 132px;
+  width: 148px;
+  height: 148px;
   flex-shrink: 0;
-  border-radius: 22px;
-  background: #0f1118;
-  border: 1px solid rgba(255, 255, 255, 0.08);
+  border-radius: 24px;
+  background: #eceff5;
+  border: 1px solid rgba(255, 255, 255, 0.14);
   display: flex;
   align-items: center;
   justify-content: center;
   overflow: hidden;
-  padding: 10px;
+  padding: 6px;
 }
 
 .tv-radio-art-img {
@@ -1723,13 +1723,38 @@ button:focus-visible,
   object-fit: contain;
 }
 
-.tv-radio-art-fallback {
+.tv-radio-art-poster {
   width: 100%;
   height: 100%;
   display: flex;
+  flex-direction: column;
   align-items: center;
   justify-content: center;
-  color: rgba(255, 255, 255, 0.45);
+  gap: 6px;
+  color: #ffffff;
+  text-align: center;
+}
+
+.tv-radio-poster-mono {
+  font-size: 44px;
+  font-weight: 900;
+  letter-spacing: -0.04em;
+  line-height: 1;
+  text-shadow: 0 4px 16px rgba(0, 0, 0, 0.25);
+}
+
+.tv-radio-art-poster.hero .tv-radio-poster-mono {
+  font-size: 40px;
+}
+
+.tv-radio-poster-tag {
+  font-size: 11px;
+  font-weight: 800;
+  letter-spacing: 0.12em;
+  opacity: 0.85;
+  padding: 3px 9px;
+  border-radius: 999px;
+  background: rgba(0, 0, 0, 0.24);
 }
 
 .tv-radio-hero-info {
@@ -1875,34 +1900,53 @@ button:focus-visible,
 .tv-radio-card {
   display: flex;
   flex-direction: column;
-  padding: 16px;
-  border-radius: 20px;
-  background: #141621;
-  border: 1px solid rgba(255, 255, 255, 0.08);
+  padding: 0;
+  border-radius: 22px;
+  background: #141724;
+  border: 1px solid rgba(255, 255, 255, 0.1);
+  overflow: hidden;
   cursor: pointer;
   contain: layout style paint;
   content-visibility: auto;
-  contain-intrinsic-size: 245px;
+  contain-intrinsic-size: 265px;
 }
 
 .tv-radio-card.is-playing {
-  border-color: rgba(255, 77, 109, 0.65);
-  background: #1b1724;
+  border-color: rgba(255, 77, 109, 0.7);
+  background: #1e1726;
 }
 
-.tv-radio-card-top {
+.tv-radio-card-art-wrap {
+  position: relative;
+  width: 100%;
+  height: 168px;
+}
+
+.tv-radio-card-art {
+  width: 100%;
+  height: 100%;
+  background: linear-gradient(180deg, #f3f5fa 0%, #e4e8f0 100%);
+  padding: 8px 10px;
   display: flex;
   align-items: center;
-  justify-content: space-between;
-  margin-bottom: 12px;
+  justify-content: center;
+  overflow: hidden;
+}
+
+.tv-radio-card-art.is-poster {
+  padding: 0;
+  background: transparent;
 }
 
 .tv-radio-freq {
+  position: absolute;
+  top: 10px;
+  left: 10px;
   font-size: 12px;
-  font-weight: 700;
+  font-weight: 800;
   letter-spacing: 0.04em;
-  color: rgba(255, 255, 255, 0.68);
-  background: rgba(255, 255, 255, 0.08);
+  color: #ffffff;
+  background: rgba(12, 14, 22, 0.72);
   padding: 4px 10px;
   border-radius: 999px;
 }
@@ -1913,12 +1957,15 @@ button:focus-visible,
 }
 
 .tv-radio-card-fav {
+  position: absolute;
+  top: 8px;
+  right: 8px;
   width: 34px;
   height: 34px;
   border-radius: 50%;
-  border: 1px solid rgba(255, 255, 255, 0.1);
-  background: rgba(255, 255, 255, 0.06);
-  color: rgba(255, 255, 255, 0.72);
+  border: 1px solid rgba(255, 255, 255, 0.25);
+  background: rgba(12, 14, 22, 0.7);
+  color: rgba(255, 255, 255, 0.92);
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -1926,21 +1973,13 @@ button:focus-visible,
 }
 
 .tv-radio-card-fav.is-fav {
-  background: rgba(250, 36, 60, 0.2);
-  border-color: rgba(255, 77, 109, 0.5);
-  color: #ff4d6d;
+  background: #ff4d6d;
+  border-color: #ff4d6d;
+  color: #ffffff;
 }
 
-.tv-radio-card-art {
-  height: 112px;
-  border-radius: 14px;
-  background: #0d0f16;
-  padding: 10px;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  margin-bottom: 14px;
-  overflow: hidden;
+.tv-radio-card-body {
+  padding: 13px 16px 15px;
 }
 
 .tv-radio-card-name {
@@ -1948,17 +1987,15 @@ button:focus-visible,
   font-weight: 700;
   color: #ffffff;
   line-height: 1.25;
-  display: -webkit-box;
-  -webkit-line-clamp: 2;
-  -webkit-box-orient: vertical;
+  white-space: nowrap;
   overflow: hidden;
-  min-height: 44px;
+  text-overflow: ellipsis;
 }
 
 .tv-radio-card-meta {
   margin-top: 4px;
   font-size: 14px;
-  color: rgba(255, 255, 255, 0.58);
+  color: rgba(255, 255, 255, 0.62);
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;

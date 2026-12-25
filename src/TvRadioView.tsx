@@ -220,10 +220,52 @@ function extractFreq(name: string): string {
   return 'EN VIVO';
 }
 
-function safeArt(url?: string): string {
-  if (!url) return '';
-  if (url.startsWith('https://')) return url;
-  return '';
+const STATION_FALLBACK_LOGOS: Array<{ match: string; url: string }> = [
+  { match: 'panamericana salsa', url: 'https://static-media.streema.com/media/cache/99/d3/99d31f4c09ef98718c646917093910a7.jpg' },
+  { match: 'panamericana', url: 'https://static-media.streema.com/media/cache/99/d3/99d31f4c09ef98718c646917093910a7.jpg' },
+  { match: 'radiomar', url: 'https://mmo.aiircdn.com/766/66390ff00cacd.png' },
+  { match: 'magica', url: 'https://mmo.aiircdn.com/766/64637f9984614.png' },
+  { match: 'ritmo romantica', url: 'https://mmo.aiircdn.com/766/6a97035cd37a8910818.png' },
+  { match: 'inolvidable', url: 'https://mmo.aiircdn.com/766/69c18f5b26674.png' },
+  { match: 'nueva q', url: 'https://mmo.aiircdn.com/766/65031e39d87f6.png' },
+  { match: 'rpp', url: 'https://mds.rpp-noticias.io/static/img/logo-rpp.png' },
+];
+
+const POSTER_GRADIENTS = [
+  'linear-gradient(135deg, #2563eb 0%, #4f46e5 100%)',
+  'linear-gradient(135deg, #db2777 0%, #7c3aed 100%)',
+  'linear-gradient(135deg, #0d9488 0%, #0284c7 100%)',
+  'linear-gradient(135deg, #e11d48 0%, #ea580c 100%)',
+  'linear-gradient(135deg, #4338ca 0%, #1d4ed8 100%)',
+  'linear-gradient(135deg, #059669 0%, #0f766e 100%)',
+  'linear-gradient(135deg, #9333ea 0%, #db2777 100%)',
+  'linear-gradient(135deg, #b91c1c 0%, #9f1239 100%)',
+];
+
+function getPosterGradient(seed: string): string {
+  let h = 0;
+  for (let i = 0; i < seed.length; i++) {
+    h = (h * 31 + seed.charCodeAt(i)) | 0;
+  }
+  return POSTER_GRADIENTS[Math.abs(h) % POSTER_GRADIENTS.length];
+}
+
+function getStationMonogram(rawName: string): string {
+  const cleaned = cleanName(rawName)
+    .replace(/\b(radio|fm|am|peru|perú|lima|en vivo|online|stereo)\b/gi, '')
+    .replace(/[^\p{L}\p{N}\s]/gu, ' ')
+    .trim();
+  const words = cleaned.split(/\s+/).filter(Boolean);
+  if (words.length === 0) return 'FM';
+  if (words.length === 1) return words[0].slice(0, 4).toUpperCase();
+  return (words[0][0] + (words[1][0] || '') + (words[2]?.[0] || '')).toUpperCase();
+}
+
+function resolveStationArt(s: { favicon?: string; name?: string }): string {
+  if (s.favicon && s.favicon.startsWith('https://')) return s.favicon;
+  const n = norm(s.name);
+  const hit = STATION_FALLBACK_LOGOS.find((e) => n.includes(e.match));
+  return hit ? hit.url : '';
 }
 
 function stationToTrack(s: ApiStation | TvGeoFav): Track {
@@ -239,7 +281,7 @@ function stationToTrack(s: ApiStation | TvGeoFav): Track {
     title: cleanName(s.name || 'Emisora FM'),
     artist: tags || place || 'Radio en vivo',
     album: place || 'Radio Mundial',
-    artwork: safeArt(s.favicon) || './icon.svg',
+    artwork: resolveStationArt(s) || './icon.svg',
     streamUrl: s.url_resolved || s.url || '',
   };
 }
@@ -633,11 +675,20 @@ export default function TvRadioView({
   }, [countries, countryFilter]);
 
   const renderArt = (s: ApiStation | TvGeoFav, sizeClass: string) => {
-    const url = safeArt(s.favicon);
+    const url = resolveStationArt(s);
     if (!url || failedArt[s.stationuuid]) {
+      const grad = getPosterGradient(s.name || s.stationuuid);
+      const mono = getStationMonogram(s.name || 'FM');
+      const shortGenre = (s.tags || '').split(',')[0]?.trim().toUpperCase() || 'EN VIVO';
       return (
-        <div className={`tv-radio-art-fallback ${sizeClass}`}>
-          <RadioIcon size={sizeClass === 'hero' ? 40 : 32} />
+        <div
+          className={`tv-radio-art-poster ${sizeClass}`}
+          style={{ background: grad }}
+        >
+          <span className="tv-radio-poster-mono">{mono}</span>
+          {sizeClass === 'card' && (
+            <span className="tv-radio-poster-tag">{shortGenre.slice(0, 14)}</span>
+          )}
         </div>
       );
     }
@@ -866,7 +917,14 @@ export default function TvRadioView({
                     else onPlayStation(track, queueTracks);
                   }}
                 >
-                  <div className="tv-radio-card-top">
+                  <div className="tv-radio-card-art-wrap">
+                    <div
+                      className={`tv-radio-card-art ${
+                        !resolveStationArt(s) || failedArt[s.stationuuid] ? 'is-poster' : ''
+                      }`}
+                    >
+                      {renderArt(s, 'card')}
+                    </div>
                     <span className={`tv-radio-freq ${isCurrent && isPlaying ? 'live' : ''}`}>
                       {isCurrent && isPlaying ? 'SONANDO' : freq}
                     </span>
@@ -881,9 +939,10 @@ export default function TvRadioView({
                       <Heart size={18} fill={isFav ? 'currentColor' : 'none'} />
                     </button>
                   </div>
-                  <div className="tv-radio-card-art">{renderArt(s, 'card')}</div>
-                  <div className="tv-radio-card-name">{track.title}</div>
-                  <div className="tv-radio-card-meta">{track.artist}</div>
+                  <div className="tv-radio-card-body">
+                    <div className="tv-radio-card-name">{track.title}</div>
+                    <div className="tv-radio-card-meta">{track.artist}</div>
+                  </div>
                 </div>
               );
             })}
