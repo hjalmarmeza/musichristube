@@ -1326,6 +1326,18 @@ export default function App() {
     return () => clearTimeout(timer);
   }, [isBuffering, currentTrack?.id, currentTrack?.streamUrl]);
 
+  // Always start from the very top when switching tabs or opening any sub-view
+  useEffect(() => {
+    const resetScroll = () => {
+      window.scrollTo(0, 0);
+      document.documentElement.scrollTop = 0;
+      document.body.scrollTop = 0;
+    };
+    resetScroll();
+    const raf = window.requestAnimationFrame(resetScroll);
+    return () => window.cancelAnimationFrame(raf);
+  }, [tab, libSection, christianRadioView, selectedPlaylistId, selectedArtist, selectedAlbum]);
+
   useEffect(() => {
     if (tab === 'library') {
       setGeoFavStations(readGeoRadioFavorites());
