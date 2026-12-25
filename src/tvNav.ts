@@ -329,18 +329,15 @@ function attachGeoRadioIframeNav() {
     }
 
     const isVis = (el: HTMLElement, allowZeroOpacity = false): boolean => {
-      if (el.offsetParent === null) {
-        const pos = win!.getComputedStyle(el).position;
-        if (pos !== 'fixed' && pos !== 'sticky') return false;
-      }
       const r = el.getBoundingClientRect();
       if (r.width < 8 || r.height < 8) return false;
       const st = win!.getComputedStyle(el);
       if (st.visibility === 'hidden' || st.display === 'none') return false;
-      if (!allowZeroOpacity && st.opacity === '0') return false;
-      if (!allowZeroOpacity && st.pointerEvents === 'none') return false;
+      if (!allowZeroOpacity && (st.opacity === '0' || st.pointerEvents === 'none')) return false;
 
-      // Reject elements hidden inside collapsed/invisible ancestors (e.g. #apple-genre-tiles.collapsed)
+      // Reject elements hidden inside collapsed/invisible ancestors (e.g. #apple-genre-tiles.collapsed).
+      // Note: Do NOT check ast.pointerEvents === 'none' on ancestors because .spatial-header sets
+      // pointer-events: none while .spatial-pill-nav resets pointer-events: auto (inherited into el).
       let anc: HTMLElement | null = el.parentElement;
       while (anc && anc !== doc!.body && anc !== doc!.documentElement) {
         if (anc.classList.contains('hidden') || anc.classList.contains('collapsed')) {
@@ -348,7 +345,7 @@ function attachGeoRadioIframeNav() {
         }
         const ast = win!.getComputedStyle(anc);
         if (ast.display === 'none' || ast.visibility === 'hidden') return false;
-        if (!allowZeroOpacity && (ast.opacity === '0' || ast.pointerEvents === 'none')) {
+        if (!allowZeroOpacity && ast.opacity === '0') {
           return false;
         }
         const ar = anc.getBoundingClientRect();
@@ -423,7 +420,11 @@ function attachGeoRadioIframeNav() {
         el.focus();
       }
       try {
-        el.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+        if (el.closest('.dial-horizontal-shelf, .genre-compact-strip')) {
+          el.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+        } else {
+          el.scrollIntoView({ block: 'nearest' });
+        }
       } catch {
         el.scrollIntoView(false);
       }
@@ -767,6 +768,13 @@ function attachGeoRadioIframeNav() {
         focusItem(countrySel);
         return true;
       }
+      const headerActive = doc!.querySelector<HTMLElement>(
+        '.spatial-pill-nav .spatial-view-btn.active, .spatial-pill-nav .spatial-view-btn, #btn-tuner-toggle'
+      );
+      if (headerActive && isVis(headerActive)) {
+        focusItem(headerActive);
+        return true;
+      }
       const items = getItems();
       if (items.length > 0) {
         focusItem(items[0]);
@@ -969,27 +977,39 @@ export function initTvNavigation() {
               const iwin = iframe.contentWindow;
               if (idoc && iwin) {
                 const welcome = idoc.querySelector<HTMLElement>('#btn-enter-app, .btn-welcome-enter');
+                const welcomePortal = welcome?.closest<HTMLElement>('#welcome-portal, .welcome-overlay, .welcome-portal');
+                const welcomeVisible = Boolean(
+                  welcome &&
+                    (!welcomePortal ||
+                      (iwin.getComputedStyle(welcomePortal).display !== 'none' &&
+                        iwin.getComputedStyle(welcomePortal).visibility !== 'hidden' &&
+                        !welcomePortal.classList.contains('hidden') &&
+                        !welcomePortal.classList.contains('portal-dismiss'))) &&
+                    iwin.getComputedStyle(welcome).display !== 'none' &&
+                    welcome.getBoundingClientRect().height >= 8
+                );
                 const filtersPanel = idoc.getElementById('filters-panel');
-                const target =
-                  welcome && iwin.getComputedStyle(welcome).display !== 'none' && !welcome.closest('.hidden')
-                    ? welcome
-                    : filtersPanel && filtersPanel.classList.contains('active')
-                      ? idoc.getElementById('country-select') || idoc.getElementById('city-select')
-                      : idoc.querySelector<HTMLElement>('.spatial-pill-nav .spatial-view-btn.active') ||
-                        Array.from(idoc.querySelectorAll<HTMLElement>('.spatial-pill-nav button, ' + GEORADIO_SELECTOR)).find(
-                          (el) => {
-                            if (el.closest('.hidden, .collapsed, #welcome-portal')) return false;
-                            const r = el.getBoundingClientRect();
-                            const st = iwin.getComputedStyle(el);
-                            return (
-                              r.width >= 8 &&
-                              r.height >= 8 &&
-                              st.display !== 'none' &&
-                              st.visibility !== 'hidden' &&
-                              st.opacity !== '0'
-                            );
-                          }
-                        );
+                const target = welcomeVisible
+                  ? welcome
+                  : filtersPanel && filtersPanel.classList.contains('active')
+                    ? idoc.getElementById('country-select') || idoc.getElementById('city-select')
+                    : idoc.querySelector<HTMLElement>('.spatial-pill-nav .spatial-view-btn.active') ||
+                      idoc.querySelector<HTMLElement>('#btn-tuner-toggle') ||
+                      Array.from(idoc.querySelectorAll<HTMLElement>('.spatial-pill-nav button, ' + GEORADIO_SELECTOR)).find(
+                        (el) => {
+                          if (el.closest('.hidden, .collapsed, #welcome-portal')) return false;
+                          const r = el.getBoundingClientRect();
+                          const st = iwin.getComputedStyle(el);
+                          return (
+                            r.width >= 8 &&
+                            r.height >= 8 &&
+                            st.display !== 'none' &&
+                            st.visibility !== 'hidden' &&
+                            st.opacity !== '0' &&
+                            st.pointerEvents !== 'none'
+                          );
+                        }
+                      );
                 if (target) {
                   clearParentTvFocus();
                   iframe.focus();
