@@ -78,8 +78,41 @@ function getCandidates(scope: HTMLElement): HTMLElement[] {
   return result;
 }
 
-function setTvFocus(el: HTMLElement) {
+function clearIframeTvFocus() {
+  const iframe = document.querySelector<HTMLIFrameElement>('iframe[title="GeoRadio"]');
+  if (!iframe) return;
+  try {
+    iframe.contentDocument
+      ?.querySelectorAll('.mct-tv-focus')
+      .forEach((n) => n.classList.remove('mct-tv-focus'));
+  } catch {}
+}
+
+function clearParentTvFocus() {
   document.querySelectorAll('.tv-focus').forEach((n) => n.classList.remove('tv-focus'));
+}
+
+function canLeaveTextInput(el: HTMLElement, dir: 'left' | 'right'): boolean {
+  if (!(el instanceof HTMLInputElement || el instanceof HTMLTextAreaElement)) return true;
+  if (el instanceof HTMLInputElement && (el.type === 'range' || el.type === 'button' || el.type === 'checkbox' || el.type === 'radio')) {
+    return el.type !== 'range';
+  }
+  const len = el.value.length;
+  if (len === 0) return true;
+  try {
+    const start = el.selectionStart;
+    const end = el.selectionEnd;
+    if (start === null || end === null) return true;
+    if (dir === 'left') return start === 0 && end === 0;
+    return start === len && end === len;
+  } catch {
+    return true;
+  }
+}
+
+function setTvFocus(el: HTMLElement) {
+  clearIframeTvFocus();
+  clearParentTvFocus();
   el.classList.add('tv-focus');
   try {
     el.focus({ preventScroll: true });
@@ -284,8 +317,9 @@ function attachGeoRadioIframeNav() {
         .mct-tv-focus {
           outline: 3px solid #ff4d6d !important;
           outline-offset: 2px !important;
-          box-shadow: 0 0 0 4px rgba(250, 36, 60, 0.28) !important;
-          border-radius: 10px;
+          box-shadow: 0 0 0 4px rgba(250, 36, 60, 0.32) !important;
+          border-radius: 12px;
+          scroll-margin: 92px 24px 120px 24px;
         }
         select.mct-tv-focus {
           background-color: rgba(250, 36, 60, 0.16) !important;
@@ -304,6 +338,28 @@ function attachGeoRadioIframeNav() {
       const st = win!.getComputedStyle(el);
       if (st.visibility === 'hidden' || st.display === 'none') return false;
       if (!allowZeroOpacity && st.opacity === '0') return false;
+      if (!allowZeroOpacity && st.pointerEvents === 'none') return false;
+
+      // Reject elements hidden inside collapsed/invisible ancestors (e.g. #apple-genre-tiles.collapsed)
+      let anc: HTMLElement | null = el.parentElement;
+      while (anc && anc !== doc!.body && anc !== doc!.documentElement) {
+        if (anc.classList.contains('hidden') || anc.classList.contains('collapsed')) {
+          return false;
+        }
+        const ast = win!.getComputedStyle(anc);
+        if (ast.display === 'none' || ast.visibility === 'hidden') return false;
+        if (!allowZeroOpacity && (ast.opacity === '0' || ast.pointerEvents === 'none')) {
+          return false;
+        }
+        const ar = anc.getBoundingClientRect();
+        if (
+          (ast.overflow === 'hidden' || ast.overflowY === 'hidden' || ast.overflow === 'clip') &&
+          (ar.height < 4 || ar.width < 4)
+        ) {
+          return false;
+        }
+        anc = anc.parentElement;
+      }
       return true;
     };
 
@@ -357,6 +413,8 @@ function attachGeoRadioIframeNav() {
     };
 
     const focusItem = (el: HTMLElement) => {
+      // Never leave a dual focus ring on the parent MusiChris bar while inside GeoRadio
+      clearParentTvFocus();
       doc!.querySelectorAll('.mct-tv-focus').forEach((n) => n.classList.remove('mct-tv-focus'));
       el.classList.add('mct-tv-focus');
       try {
@@ -371,16 +429,46 @@ function attachGeoRadioIframeNav() {
       }
     };
 
+    const sortByVisualX = (list: HTMLElement[]): HTMLElement[] =>
+      list.slice().sort((a, b) => {
+        const ra = a.getBoundingClientRect();
+        const rb = b.getBoundingClientRect();
+        if (Math.abs(ra.left - rb.left) > 4) return ra.left - rb.left;
+        return ra.top - rb.top;
+      });
+
+    const getSpotlightBtns = (items: HTMLElement[]): HTMLElement[] => {
+      const box = doc!.getElementById('station-spotlight');
+      if (!box) return [];
+      return sortByVisualX(
+        items.filter((el) => box.contains(el) && el.tagName === 'BUTTON')
+      );
+    };
+
     const findGeoNext = (
       current: HTMLElement,
       items: HTMLElement[],
       dir: 'up' | 'down' | 'left' | 'right'
     ): HTMLElement | null => {
-      // Lock Left/Right strictly inside GeoRadio pill header, bottom nav, and player bar
+      // Lock Left/Right strictly inside GeoRadio header bar, shelves, bottom nav, and player bar
       if (dir === 'left' || dir === 'right') {
-        const bar = current.closest<HTMLElement>('.spatial-pill-nav, .mobile-nav, #player-bar');
+        const bar = current.closest<HTMLElement>(
+          '.spatial-pill-nav, .mobile-nav, #player-bar, .dial-horizontal-shelf, .genre-compact-strip, .spotlight-action-wrap'
+        );
         if (bar) {
-          const barItems = items.filter((el) => bar.contains(el));
+          // For shelves containing cards with inner buttons, keep L/R strictly on top-level cards/controls
+          const rawBarItems = items.filter((el) => {
+            if (!bar.contains(el)) return false;
+            if (
+              bar.classList.contains('dial-horizontal-shelf') &&
+              el.tagName === 'BUTTON' &&
+              el.closest('.dial-station-card')
+            ) {
+              return false;
+            }
+            return true;
+          });
+          const barItems = sortByVisualX(rawBarItems);
           const idx = barItems.indexOf(current);
           if (idx >= 0) {
             const targetIdx = dir === 'right' ? idx + 1 : idx - 1;
@@ -417,15 +505,140 @@ function attachGeoRadioIframeNav() {
         }
       }
 
+      // On vertical navigation, step cleanly card-to-card (skip tiny child heart buttons inside cards)
+      // and jump predictably from top header into the spotlight hero button when visible.
+      if (dir === 'down' || dir === 'up') {
+        const inHeaderBar = Boolean(current.closest('.spatial-pill-nav'));
+        if (dir === 'down' && inHeaderBar) {
+          const spotlightBtns = getSpotlightBtns(items);
+          const playSpotlight =
+            spotlightBtns.find((b) => b.id === 'btn-spotlight-play') || spotlightBtns[0];
+          if (
+            playSpotlight &&
+            playSpotlight.getBoundingClientRect().top > current.getBoundingClientRect().bottom - 4
+          ) {
+            return playSpotlight;
+          }
+        }
+        // Step cleanly from #country-select -> #city-select -> quick chips inside #filters-panel
+        const filtersPanel = doc!.getElementById('filters-panel');
+        if (filtersPanel && filtersPanel.contains(current)) {
+          if (current.id === 'country-select') {
+            if (dir === 'down') {
+              const city = doc!.getElementById('city-select');
+              if (city && items.includes(city)) return city;
+            } else {
+              const favC = doc!.getElementById('btn-fav-country');
+              if (favC && items.includes(favC)) return favC;
+            }
+          } else if (current.id === 'city-select') {
+            if (dir === 'up') {
+              const favCity = doc!.getElementById('btn-fav-city');
+              const country = doc!.getElementById('country-select');
+              if (favCity && items.includes(favCity)) return favCity;
+              if (country && items.includes(country)) return country;
+            } else {
+              const firstChip = items.find((el) => el.classList.contains('chip-pop-country'));
+              if (firstChip) return firstChip;
+            }
+          }
+        }
+
+        const verticalItems = items.filter((el) => {
+          if (el === current) return true;
+          if (el.tagName === 'BUTTON') {
+            const parentCard = el.closest<HTMLElement>('.station-card, .dial-station-card');
+            if (parentCard && items.includes(parentCard)) return false;
+          }
+          return true;
+        });
+
+        // If currently on a card's inner heart button and moving up/down, navigate relative to its parent card
+        const anchorCard =
+          current.tagName === 'BUTTON'
+            ? current.closest<HTMLElement>('.station-card, .dial-station-card')
+            : null;
+        const anchor = anchorCard && verticalItems.includes(anchorCard) ? anchorCard : current;
+
+        return findNext(anchor, verticalItems, dir);
+      }
+
       return findNext(current, items, dir);
     };
 
+    const focusRadioTabAfterReturn = () => {
+      const findRadioTab = (): HTMLElement | null => {
+        const navBtns = Array.from(
+          document.querySelectorAll<HTMLElement>('.bottom-nav button:not([disabled])')
+        );
+        return (
+          navBtns.find((b) => (b.textContent || '').toLowerCase().includes('radio')) ||
+          document.querySelector<HTMLElement>('.bottom-nav button.active') ||
+          navBtns[0] ||
+          null
+        );
+      };
+      [80, 220].forEach((ms) => {
+        window.setTimeout(() => {
+          if (document.querySelector('.georadio-overlay')) return;
+          const radioBtn = findRadioTab();
+          if (radioBtn && isVisible(radioBtn)) {
+            setTvFocus(radioBtn);
+          }
+        }, ms);
+      });
+    };
+
     const returnToMusiChris = () => {
+      doc!.querySelectorAll('.mct-tv-focus').forEach((n) => n.classList.remove('mct-tv-focus'));
       const backBtn = document.querySelector<HTMLElement>('.georadio-overlay .back-btn, .back-btn');
       if (backBtn) {
         backBtn.click();
       }
+      focusRadioTabAfterReturn();
     };
+
+    // Track #filters-panel ("Sintonizador Mundial") opening/closing so remote lands straight on #country-select
+    let lastTriggerBeforeFilters: HTMLElement | null = null;
+    const filtersPanelEl = doc.getElementById('filters-panel');
+    if (filtersPanelEl) {
+      let wasActive = filtersPanelEl.classList.contains('active');
+      const panelObserver = new MutationObserver(() => {
+        const isActive = filtersPanelEl.classList.contains('active');
+        if (isActive && !wasActive) {
+          wasActive = true;
+          const cur = doc!.activeElement as HTMLElement | null;
+          if (cur && cur !== doc!.body && !filtersPanelEl.contains(cur)) {
+            lastTriggerBeforeFilters = cur;
+          } else {
+            lastTriggerBeforeFilters = doc!.getElementById('btn-tuner-toggle');
+          }
+          window.setTimeout(() => {
+            if (!filtersPanelEl.classList.contains('active')) return;
+            const target =
+              doc!.getElementById('country-select') ||
+              doc!.getElementById('city-select') ||
+              filtersPanelEl.querySelector<HTMLElement>('.chip-pop-country') ||
+              doc!.getElementById('btn-close-filters');
+            if (target && isVis(target)) focusItem(target);
+          }, 80);
+        } else if (!isActive && wasActive) {
+          wasActive = false;
+          window.setTimeout(() => {
+            const tunerBtn = doc!.getElementById('btn-tuner-toggle');
+            if (lastTriggerBeforeFilters && isVis(lastTriggerBeforeFilters)) {
+              focusItem(lastTriggerBeforeFilters);
+            } else if (tunerBtn && isVis(tunerBtn)) {
+              focusItem(tunerBtn);
+            } else {
+              const items = getItems();
+              if (items.length > 0) focusItem(items[0]);
+            }
+          }, 120);
+        }
+      });
+      panelObserver.observe(filtersPanelEl, { attributes: true, attributeFilter: ['class'] });
+    }
 
     win.addEventListener(
       'keydown',
@@ -488,7 +701,11 @@ function attachGeoRadioIframeNav() {
         const inSelect = active && active.tagName === 'SELECT';
 
         if (dir) {
-          if (inTextInput && (dir === 'left' || dir === 'right')) return;
+          // Only let Left/Right stay inside a text input while moving through typed text;
+          // when empty (or at cursor edge), let remote step seamlessly to neighboring header controls!
+          if (inTextInput && (dir === 'left' || dir === 'right') && active && !canLeaveTextInput(active, dir)) {
+            return;
+          }
           e.preventDefault();
           const scope = getGeoScope();
           const items = getItems(scope);
@@ -502,6 +719,15 @@ function attachGeoRadioIframeNav() {
             return;
           }
 
+          // From ANY control in the top header bar, ArrowUp returns cleanly to "Volver a MusiChris"
+          if (dir === 'up' && scope === doc!.body && active.closest('.spatial-pill-nav')) {
+            const backBtn = document.querySelector<HTMLElement>('.georadio-overlay .back-btn');
+            if (backBtn) {
+              setTvFocus(backBtn);
+              return;
+            }
+          }
+
           const next = findGeoNext(active, items, dir);
           if (next) {
             focusItem(next);
@@ -509,7 +735,6 @@ function attachGeoRadioIframeNav() {
             // At the very top of GeoRadio, ArrowUp jumps to the "Volver a MusiChris" bar
             const backBtn = document.querySelector<HTMLElement>('.georadio-overlay .back-btn');
             if (backBtn) {
-              doc!.querySelectorAll('.mct-tv-focus').forEach((n) => n.classList.remove('mct-tv-focus'));
               setTvFocus(backBtn);
             }
           }
@@ -599,7 +824,10 @@ export function initTvNavigation() {
     if (!document.documentElement.classList.contains('tv-mode')) return;
     // Never steal focus back from the GeoRadio iframe while user navigates inside it
     const active = document.activeElement as HTMLElement | null;
-    if (active && active.tagName === 'IFRAME') return;
+    if (active && active.tagName === 'IFRAME') {
+      clearParentTvFocus();
+      return;
+    }
     const scope = getActiveScope();
     if (scope === lastScope && active && scope.contains(active) && active !== document.body && isVisible(active)) {
       active.classList.add('tv-focus');
@@ -660,8 +888,8 @@ export function initTvNavigation() {
         return;
       }
 
-      // Samsung TV Return / Back key (10009)
-      if (code === 10009) {
+      // Samsung TV Return / Back key (10009) or Escape while GeoRadio overlay is open
+      if (code === 10009 || (key === 'Escape' && document.querySelector('.georadio-overlay'))) {
         e.preventDefault();
         const scope = getActiveScope();
         if (scope !== document.body) {
@@ -670,8 +898,26 @@ export function initTvNavigation() {
           window.setTimeout(ensureInitialFocus, 100);
           return;
         }
+        const hadGeo = Boolean(document.querySelector('.georadio-overlay'));
         if (clickFirstMatching(['.back-btn'])) {
-          window.setTimeout(ensureInitialFocus, 100);
+          clearIframeTvFocus();
+          if (hadGeo) {
+            [80, 220].forEach((ms) => {
+              window.setTimeout(() => {
+                if (document.querySelector('.georadio-overlay')) return;
+                const navBtns = Array.from(
+                  document.querySelectorAll<HTMLElement>('.bottom-nav button:not([disabled])')
+                );
+                const radioBtn =
+                  navBtns.find((b) => (b.textContent || '').toLowerCase().includes('radio')) ||
+                  document.querySelector<HTMLElement>('.bottom-nav button.active') ||
+                  navBtns[0];
+                if (radioBtn && isVisible(radioBtn)) setTvFocus(radioBtn);
+              }, ms);
+            });
+          } else {
+            window.setTimeout(ensureInitialFocus, 100);
+          }
           return;
         }
         // Fallback: exit Tizen app cleanly if already at root
@@ -723,16 +969,29 @@ export function initTvNavigation() {
               const iwin = iframe.contentWindow;
               if (idoc && iwin) {
                 const welcome = idoc.querySelector<HTMLElement>('#btn-enter-app, .btn-welcome-enter');
+                const filtersPanel = idoc.getElementById('filters-panel');
                 const target =
                   welcome && iwin.getComputedStyle(welcome).display !== 'none' && !welcome.closest('.hidden')
                     ? welcome
-                    : Array.from(idoc.querySelectorAll<HTMLElement>(GEORADIO_SELECTOR)).find((el) => {
-                        const r = el.getBoundingClientRect();
-                        const st = iwin.getComputedStyle(el);
-                        return r.width >= 8 && r.height >= 8 && st.display !== 'none' && st.visibility !== 'hidden';
-                      });
+                    : filtersPanel && filtersPanel.classList.contains('active')
+                      ? idoc.getElementById('country-select') || idoc.getElementById('city-select')
+                      : idoc.querySelector<HTMLElement>('.spatial-pill-nav .spatial-view-btn.active') ||
+                        Array.from(idoc.querySelectorAll<HTMLElement>('.spatial-pill-nav button, ' + GEORADIO_SELECTOR)).find(
+                          (el) => {
+                            if (el.closest('.hidden, .collapsed, #welcome-portal')) return false;
+                            const r = el.getBoundingClientRect();
+                            const st = iwin.getComputedStyle(el);
+                            return (
+                              r.width >= 8 &&
+                              r.height >= 8 &&
+                              st.display !== 'none' &&
+                              st.visibility !== 'hidden' &&
+                              st.opacity !== '0'
+                            );
+                          }
+                        );
                 if (target) {
-                  document.querySelectorAll('.tv-focus').forEach((n) => n.classList.remove('tv-focus'));
+                  clearParentTvFocus();
                   iframe.focus();
                   idoc.querySelectorAll('.mct-tv-focus').forEach((n) => n.classList.remove('mct-tv-focus'));
                   target.classList.add('mct-tv-focus');
@@ -760,10 +1019,30 @@ export function initTvNavigation() {
         if (active.tagName === 'INPUT' || active.tagName === 'TEXTAREA') {
           return;
         }
+        const closingGeo = Boolean(
+          active.classList.contains('back-btn') && active.closest('.georadio-overlay')
+        );
         e.preventDefault();
         e.stopPropagation();
         active.click();
-        window.setTimeout(ensureInitialFocus, 100);
+        if (closingGeo) {
+          clearIframeTvFocus();
+          [80, 220].forEach((ms) => {
+            window.setTimeout(() => {
+              if (document.querySelector('.georadio-overlay')) return;
+              const navBtns = Array.from(
+                document.querySelectorAll<HTMLElement>('.bottom-nav button:not([disabled])')
+              );
+              const radioBtn =
+                navBtns.find((b) => (b.textContent || '').toLowerCase().includes('radio')) ||
+                document.querySelector<HTMLElement>('.bottom-nav button.active') ||
+                navBtns[0];
+              if (radioBtn && isVisible(radioBtn)) setTvFocus(radioBtn);
+            }, ms);
+          });
+        } else {
+          window.setTimeout(ensureInitialFocus, 100);
+        }
         return;
       }
     },
