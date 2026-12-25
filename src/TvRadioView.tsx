@@ -102,6 +102,96 @@ const GENRE_FILTERS: Array<{ id: string; label: string; match: string[] }> = [
   { id: 'retro', label: '80s / 90s', match: ['80s', '90s', 'retro', 'oldies', 'classic', 'recuerdo'] },
 ];
 
+const VERIFIED_PERU_STATIONS: ApiStation[] = [
+  {
+    stationuuid: 'pe-crp-radiomar-1063',
+    name: 'Radiomar 106.3 FM',
+    url: 'https://mdstrm.com/audio/6839e261d2efddf5bfbc2d3d/icecast.audio',
+    url_resolved: 'https://mdstrm.com/audio/6839e261d2efddf5bfbc2d3d/icecast.audio',
+    favicon: 'https://mmo.aiircdn.com/766/66390ff00cacd.png',
+    tags: 'salsa, tropical, timba, musica peruana',
+    country: 'Peru',
+    state: 'Lima',
+    city: 'Lima',
+  },
+  {
+    stationuuid: 'pe-crp-magica-883',
+    name: 'Radio Mágica 88.3 FM',
+    url: 'https://mdstrm.com/audio/6839e28eb3fdc597ac2e2e43/icecast.audio',
+    url_resolved: 'https://mdstrm.com/audio/6839e28eb3fdc597ac2e2e43/icecast.audio',
+    favicon: 'https://mmo.aiircdn.com/766/64637f9984614.png',
+    tags: 'classic rock, oldies, 60s, 70s, 80s, musica en ingles',
+    country: 'Peru',
+    state: 'Lima',
+    city: 'Lima',
+  },
+  {
+    stationuuid: 'pe-crp-ritmo-romantica-931',
+    name: 'Radio Ritmo Romántica 93.1 FM',
+    url: 'https://mdstrm.com/audio/6839e2376607bdf6b2fcde27/icecast.audio',
+    url_resolved: 'https://mdstrm.com/audio/6839e2376607bdf6b2fcde27/icecast.audio',
+    favicon: 'https://mmo.aiircdn.com/766/6a97035cd37a8910818.png',
+    tags: 'baladas, pop latino, romantica, amor, bachata',
+    country: 'Peru',
+    state: 'Lima',
+    city: 'Lima',
+  },
+  {
+    stationuuid: 'pe-crp-la-inolvidable-937',
+    name: 'Radio La Inolvidable 93.7 FM',
+    url: 'https://mdstrm.com/audio/6839e24cf4eacd81ada4e6b4/icecast.audio',
+    url_resolved: 'https://mdstrm.com/audio/6839e24cf4eacd81ada4e6b4/icecast.audio',
+    favicon: 'https://mmo.aiircdn.com/766/69c18f5b26674.png',
+    tags: 'baladas del recuerdo, boleros, clasicos, nueva ola, 70s, 80s',
+    country: 'Peru',
+    state: 'Lima',
+    city: 'Lima',
+  },
+];
+
+const VERIFIED_NY_STATIONS: ApiStation[] = [
+  {
+    stationuuid: 'us-sbs-mega-979-ny',
+    name: 'La Mega 97.9 FM (New York)',
+    url: 'https://liveaudio.lamusica.com/NY_WSKQ_icy',
+    url_resolved: 'https://liveaudio.lamusica.com/NY_WSKQ_icy',
+    favicon: 'https://cdn-radiotime-logos.tunein.com/s27457q.png',
+    tags: 'salsa, merengue, reggaeton, bachata, latino, new york, wskq',
+    country: 'United States',
+    state: 'New York',
+    city: 'New York',
+  },
+];
+
+// National Lima FM stations that often have an empty `state` field in Radio-Browser
+const LIMA_NATIONAL_KEYWORDS = [
+  'rpp',
+  'nueva q',
+  'la zona',
+  'moda',
+  'planeta',
+  'oxigeno',
+  'studio 92',
+  'felicidad',
+  'corazon',
+  'onda cero',
+  'exitosa',
+  'panamericana',
+  'mega mix',
+  'karibena',
+  'nacional del peru',
+  'capital',
+  'oasis',
+];
+
+const PERU_VERIFIED_DUP_KEYWORDS = [
+  'radiomar',
+  'magica',
+  'ritmo romantica',
+  'la inolvidable',
+  'inolvidable',
+];
+
 const LS_COUNTRY = 'georadio_selected_country';
 const LS_CITY = 'georadio_selected_city';
 const LS_COUNTRIES_CACHE = 'georadio_api_countries_v1';
@@ -221,7 +311,7 @@ async function loadCountryCatalog(country: string): Promise<ApiStation[]> {
     return cached.data;
   }
   const data = await fetchRadioBrowser<ApiStation>(
-    `/stations/search?country=${encodeURIComponent(country)}&hidebroken=true&order=clickcount&reverse=true&limit=500`
+    `/stations/search?country=${encodeURIComponent(country)}&hidebroken=true&order=clickcount&reverse=true&limit=1000`
   );
   const cleaned = dedupeStations(data);
   if (cleaned.length > 0) {
@@ -243,16 +333,60 @@ function buildCitiesFromCatalog(stations: ApiStation[]): ApiCity[] {
   return Array.from(counts.values()).sort((a, b) => b.count - a.count);
 }
 
-function filterByCity(stations: ApiStation[], city: string): ApiStation[] {
-  if (!city) return stations;
-  const target = norm(city);
-  const aliases = [target];
-  if (target === 'ciudad de mexico') aliases.push('cdmx', 'mexico city', 'distrito federal');
-  const hits = stations.filter((s) => {
-    const hay = `${norm(s.state)} ${norm(s.city)} ${norm(s.name)} ${norm(s.tags)}`;
-    return aliases.some((a) => hay.includes(a));
-  });
-  return hits.length > 0 ? hits : stations;
+function filterByCity(stations: ApiStation[], city: string, country = ''): ApiStation[] {
+  const cNorm = norm(country);
+  const isPeru = cNorm.includes('peru');
+  const isUSA = cNorm.includes('united states') || cNorm === 'usa';
+  const cityNorm = norm(city);
+
+  let result: ApiStation[];
+  if (!city) {
+    result = [...stations];
+  } else {
+    const aliases = [cityNorm];
+    if (cityNorm === 'ciudad de mexico') aliases.push('cdmx', 'mexico city', 'distrito federal');
+    if (cityNorm === 'new york') aliases.push('nyc');
+    const isLima = isPeru && cityNorm.includes('lima');
+
+    const hits = stations.filter((s) => {
+      const sState = norm(s.state);
+      const sCity = norm(s.city);
+      const sName = norm(s.name);
+      const sTags = norm(s.tags);
+      if (
+        aliases.some(
+          (a) => sState.includes(a) || sCity.includes(a) || sName.includes(a) || sTags.includes(a)
+        )
+      ) {
+        return true;
+      }
+      // Keep major national Lima FM stations (e.g., RPP Noticias, Nueva Q, La Zona) even when state is blank
+      if (isLima && !sState && !sCity) {
+        return LIMA_NATIONAL_KEYWORDS.some((kw) => sName.includes(kw));
+      }
+      return false;
+    });
+    result = hits.length > 0 ? hits : [...stations];
+  }
+
+  // Merge verified CRP Peru stations cleanly at the top (matching GeoRadio)
+  if (isPeru && (!city || cityNorm.includes('lima'))) {
+    result = result.filter((s) => {
+      const n = norm(s.name);
+      // Keep FMLima boleros/romanticas, only dedupe the exact 4 CRP stations we pin
+      if (n.includes('fmlima')) return true;
+      return !PERU_VERIFIED_DUP_KEYWORDS.some((kw) => n.includes(kw));
+    });
+    result = [...VERIFIED_PERU_STATIONS, ...result];
+  } else if (isUSA && (!city || cityNorm.includes('york'))) {
+    result = result.filter((s) => {
+      const n = norm(s.name);
+      return !n.includes('wskq') && !n.includes('la mega 97.9') && !n.includes('mega 97.9');
+    });
+    result = [...VERIFIED_NY_STATIONS, ...result];
+  }
+
+  return dedupeStations(result);
 }
 
 type Props = {
@@ -287,7 +421,7 @@ export default function TvRadioView({
   const [searchOpen, setSearchOpen] = useState(false);
   const [searchQuery, setSearchQuery] = useState('');
   const [searchResults, setSearchResults] = useState<ApiStation[] | null>(null);
-  const [visibleLimit, setVisibleLimit] = useState(40);
+  const [visibleLimit, setVisibleLimit] = useState(60);
   const [failedArt, setFailedArt] = useState<Record<string, boolean>>({});
 
   // Apple TV Country / City Visual Picker
@@ -308,12 +442,12 @@ export default function TvRadioView({
     const myReq = ++reqIdRef.current;
     setLoading(true);
     setErrorMsg(null);
-    setVisibleLimit(40);
+    setVisibleLimit(60);
 
     loadCountryCatalog(country)
       .then((catalog) => {
         if (!alive || myReq !== reqIdRef.current) return;
-        const filtered = filterByCity(catalog, city);
+        const filtered = filterByCity(catalog, city, country);
         setStations(filtered);
         if (filtered.length === 0) {
           setErrorMsg('No se encontraron emisoras para esta ubicación.');
