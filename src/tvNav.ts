@@ -14,6 +14,7 @@ const FOCUSABLE_SELECTOR = [
   '.menu-quick-btn',
   '.modal-btn',
   '.mini-player',
+  '.tv-radio-card',
 ].join(',');
 
 const OVERLAY_SELECTORS = [
@@ -156,6 +157,28 @@ function findNext(
     }
   }
 
+  // Predictable step into and out of tv-radio-card Heart button on L/R
+  if (dir === 'right' && current.classList.contains('tv-radio-card')) {
+    const heart = current.querySelector<HTMLElement>('.tv-radio-card-fav');
+    if (heart && candidates.includes(heart)) return heart;
+  }
+  if (dir === 'left' && current.classList.contains('tv-radio-card-fav')) {
+    const parentCard = current.closest<HTMLElement>('.tv-radio-card');
+    if (parentCard && candidates.includes(parentCard)) return parentCard;
+  }
+
+  // Keep Up/Down clean across 4-column tv-radio-grid (skip inner heart buttons and floating mini-player)
+  const inTvRadioGrid = Boolean(current.closest('.tv-radio-grid'));
+  const navPool =
+    dir === 'up' || dir === 'down'
+      ? candidates.filter((el) => {
+          if (el === current) return true;
+          if (el.classList.contains('tv-radio-card-fav')) return false;
+          if (inTvRadioGrid && el.closest('.mini-player')) return false;
+          return true;
+        })
+      : candidates;
+
   // Make stepping into and out of track-row action buttons (Pin / Heart / +) instant & predictable
   if (dir === 'right' && current.classList.contains('track-row')) {
     const innerBtns = candidates.filter(
@@ -195,7 +218,7 @@ function findNext(
   let best: HTMLElement | null = null;
   let bestScore = Infinity;
 
-  for (const el of candidates) {
+  for (const el of navPool) {
     if (el === current) continue;
     // Don't jump between a parent container and its own child button on Up/Down
     if ((dir === 'up' || dir === 'down') && (current.contains(el) || el.contains(current))) {
@@ -999,8 +1022,9 @@ export function initTvNavigation() {
       lastScope = scope;
       // Prefer play button inside full player, otherwise first meaningful item
       const preferred =
-        scope.querySelector<HTMLElement>('.play-btn-lg, .btn-play-pill, .modal-btn.confirm, .nav-item.active') ||
-        candidates[0];
+        scope.querySelector<HTMLElement>(
+          '.tv-radio-picker-btn.is-quick, .play-btn-lg, .btn-play-pill, .modal-btn.confirm, .tv-radio-hero-play, .nav-item.active'
+        ) || candidates[0];
       if (preferred && isVisible(preferred)) {
         setTvFocus(preferred);
       } else {

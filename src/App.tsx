@@ -35,6 +35,20 @@ import {
   X,
 } from 'lucide-react';
 import { Playlist, TabId, Track } from './types';
+import TvRadioView, { TvGeoFav } from './TvRadioView';
+
+const detectTvMode = (): boolean => {
+  try {
+    if (new URLSearchParams(window.location.search).get('tv') === '1') {
+      sessionStorage.setItem('mct_tv_mode', '1');
+      return true;
+    }
+    if (sessionStorage.getItem('mct_tv_mode') === '1') return true;
+  } catch {}
+  return /Tizen|SMART-TV|SmartTV|Web0S|AFT|Android TV|GoogleTV/i.test(
+    navigator.userAgent
+  );
+};
 
 type LibrarySection = 'menu' | 'playlists' | 'favorites' | 'artists' | 'albums' | 'songs';
 type PinnedItem = { kind: 'playlist' | 'radio'; id: string };
@@ -732,6 +746,14 @@ export default function App() {
   const [geoFavStations, setGeoFavStations] = useState<GeoRadioFav[]>(() =>
     readGeoRadioFavorites()
   );
+  const [isTvMode] = useState<boolean>(() => detectTvMode());
+
+  const updateGeoFavStations = (next: TvGeoFav[]) => {
+    setGeoFavStations(next);
+    try {
+      localStorage.setItem('neon_fav_stations', JSON.stringify(next));
+    } catch {}
+  };
 
   const [queue, setQueue] = useState<Track[]>([]);
   const [currentIndex, setCurrentIndex] = useState<number>(-1);
@@ -1308,14 +1330,16 @@ export default function App() {
     if (tab === 'library') {
       setGeoFavStations(readGeoRadioFavorites());
     }
-    if (tab !== 'radio') return;
+    // On mobile/non-TV, entering Radio opens the external GeoRadio iframe so pause MusiChris audio.
+    // On TV mode, Radio is native inside MusiChris and shares the same audio player.
+    if (tab !== 'radio' || isTvMode) return;
     clearCrossfade();
     autoAdvanceRef.current = false;
     deckARef.current?.pause();
     deckBRef.current?.pause();
     setIsPlaying(false);
     setIsBuffering(false);
-  }, [tab]);
+  }, [tab, isTvMode]);
 
   useEffect(() => {
     const syncGeoFavs = () => setGeoFavStations(readGeoRadioFavorites());
@@ -2570,38 +2594,49 @@ export default function App() {
         </>
       )}
 
-      {tab === 'radio' && (
-        <div className="georadio-overlay">
-          <div
-            style={{
-              display: 'flex',
-              alignItems: 'center',
-              justifyContent: 'space-between',
-              padding: '10px 16px',
-              borderBottom: '0.5px solid var(--border)',
-              background: '#0a0a0c',
-            }}
-          >
-            <button className="back-btn" onClick={() => setTab('home')}>
-              <ChevronLeft size={20} /> Volver a MusiChris
-            </button>
-            <span style={{ fontSize: 13, fontWeight: 600, color: '#98989f' }}>
-              GeoRadio
-            </span>
-          </div>
-          <iframe
-            src="https://hjalmarmeza.github.io/GeoRadio/"
-            title="GeoRadio"
-            style={{
-              flex: 1,
-              width: '100%',
-              border: 'none',
-              background: '#000000',
-            }}
-            allow="autoplay; geolocation"
+      {tab === 'radio' &&
+        (isTvMode ? (
+          <TvRadioView
+            geoFavs={geoFavStations}
+            onUpdateGeoFavs={updateGeoFavStations}
+            currentTrack={currentTrack}
+            isPlaying={isPlaying}
+            onPlayStation={(track, list) => playTrack(track, list, false, null)}
+            onTogglePlay={togglePlay}
+            onNotify={(msg) => showNotice(msg, 2800)}
           />
-        </div>
-      )}
+        ) : (
+          <div className="georadio-overlay">
+            <div
+              style={{
+                display: 'flex',
+                alignItems: 'center',
+                justifyContent: 'space-between',
+                padding: '10px 16px',
+                borderBottom: '0.5px solid var(--border)',
+                background: '#0a0a0c',
+              }}
+            >
+              <button className="back-btn" onClick={() => setTab('home')}>
+                <ChevronLeft size={20} /> Volver a MusiChris
+              </button>
+              <span style={{ fontSize: 13, fontWeight: 600, color: '#98989f' }}>
+                GeoRadio
+              </span>
+            </div>
+            <iframe
+              src="https://hjalmarmeza.github.io/GeoRadio/"
+              title="GeoRadio"
+              style={{
+                flex: 1,
+                width: '100%',
+                border: 'none',
+                background: '#000000',
+              }}
+              allow="autoplay; geolocation"
+            />
+          </div>
+        ))}
 
       {tab === 'library' && (
         <>
@@ -4010,7 +4045,7 @@ export default function App() {
         </div>
       )}
 
-      {currentTrack && !fullPlayerOpen && tab !== 'radio' && (
+      {currentTrack && !fullPlayerOpen && (tab !== 'radio' || isTvMode) && (
         <div className="mini-player" onClick={() => setFullPlayerOpen(true)}>
           <img src={currentTrack.artwork} alt={currentTrack.title} onError={handleArtError} />
           <div className="track-info">
@@ -4425,7 +4460,7 @@ export default function App() {
         </div>
       )}
 
-      {tab !== 'radio' && (
+      {(tab !== 'radio' || isTvMode) && (
         <nav className="bottom-nav">
         <button
           className={`nav-item ${tab === 'home' ? 'active' : ''}`}
@@ -4445,7 +4480,7 @@ export default function App() {
           <span>Explorar</span>
         </button>
         <button
-          className="nav-item"
+          className={`nav-item ${tab === 'radio' ? 'active' : ''}`}
           onClick={() => setTab('radio')}
         >
           <Radio size={20} />
