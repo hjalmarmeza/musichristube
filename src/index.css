@@ -1500,6 +1500,71 @@ body {
   .georadio-overlay {
     max-width: 100%;
   }
+
+  /* Heroic sofa-distance EntryScreen on TV */
+  .entry-logo-wrap {
+    margin-bottom: 24px;
+  }
+
+  .entry-bass-halo {
+    width: 270px;
+    height: 270px;
+  }
+
+  .entry-logo-btn {
+    width: 280px;
+    height: 280px;
+    filter: drop-shadow(0 18px 28px rgba(6, 8, 20, 0.5));
+  }
+
+  .entry-ring-outer {
+    border-width: 2.5px;
+  }
+
+  .entry-ring-inner {
+    border-width: 1.5px;
+  }
+
+  .entry-eq-bar {
+    width: 8.5px;
+  }
+
+  .entry-eq-1,
+  .entry-eq-4 {
+    height: 38px;
+    margin-top: -22px;
+  }
+
+  .entry-eq-2,
+  .entry-eq-3 {
+    height: 88px;
+    margin-top: -48px;
+  }
+
+  .entry-title {
+    font-size: 68px;
+    letter-spacing: -0.025em;
+  }
+
+  .entry-subtitle {
+    margin-top: 10px;
+    font-size: 26px;
+  }
+
+  .quiet-orb-wrap {
+    width: 46px;
+    height: 46px;
+    margin-top: 48px;
+  }
+
+  .quiet-orb-core {
+    width: 26px;
+    height: 26px;
+  }
+
+  .quiet-orb-arc {
+    border-width: 2.5px;
+  }
 }
 
 /* Clear, lightweight remote-control D-pad focus ring on TV */
