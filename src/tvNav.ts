@@ -324,6 +324,48 @@ function attachGeoRadioIframeNav() {
         select.mct-tv-focus {
           background-color: rgba(250, 36, 60, 0.16) !important;
         }
+        #filters-panel {
+          width: 340px !important;
+        }
+        #filters-panel .pop-chips-grid {
+          display: grid !important;
+          grid-template-columns: repeat(2, 1fr) !important;
+          gap: 8px !important;
+          margin-top: 8px !important;
+        }
+        #filters-panel .chip-pop-country {
+          display: flex !important;
+          align-items: center !important;
+          gap: 6px !important;
+          background: rgba(255, 255, 255, 0.08) !important;
+          border: 1px solid rgba(255, 255, 255, 0.14) !important;
+          color: #ffffff !important;
+          padding: 9px 10px !important;
+          border-radius: 12px !important;
+          font-size: 0.78rem !important;
+          font-weight: 600 !important;
+          cursor: pointer !important;
+          text-align: left !important;
+        }
+        #filters-panel .chip-pop-country.mct-tv-focus {
+          background: rgba(250, 36, 60, 0.24) !important;
+          border-color: #ff4d6d !important;
+        }
+        #filters-panel #btn-close-filters {
+          background: rgba(255, 255, 255, 0.08) !important;
+          border: 1px solid rgba(255, 255, 255, 0.14) !important;
+          color: #ffffff !important;
+          width: 32px !important;
+          height: 32px !important;
+          border-radius: 50% !important;
+          display: inline-flex !important;
+          align-items: center !important;
+          justify-content: center !important;
+        }
+        #filters-panel #btn-fav-country,
+        #filters-panel #btn-fav-city {
+          color: rgba(255, 255, 255, 0.85) !important;
+        }
       `;
       doc.head.appendChild(style);
     }
@@ -545,8 +587,13 @@ function attachGeoRadioIframeNav() {
           }
         }
 
+        const inPlayerBar = Boolean(current.closest('#player-bar, .dynamic-island-wrapper'));
         const verticalItems = items.filter((el) => {
           if (el === current) return true;
+          // Never bounce into the sticky bottom floating player dock while scrolling rows of stations
+          if (!inPlayerBar && el.closest('#player-bar, .dynamic-island-wrapper')) {
+            return false;
+          }
           if (el.tagName === 'BUTTON') {
             const parentCard = el.closest<HTMLElement>('.station-card, .dial-station-card');
             if (parentCard && items.includes(parentCard)) return false;
@@ -679,11 +726,8 @@ function attachGeoRadioIframeNav() {
           }
           const filtersPanel = doc!.getElementById('filters-panel');
           if (filtersPanel && filtersPanel.classList.contains('active')) {
+            // panelObserver handles restoring focus cleanly back to #btn-tuner-toggle
             doc!.getElementById('btn-close-filters')?.click();
-            window.setTimeout(() => {
-              const items = getItems();
-              if (items.length > 0) focusItem(items[0]);
-            }, 100);
             return;
           }
           returnToMusiChris();
@@ -699,7 +743,6 @@ function attachGeoRadioIframeNav() {
         const active = doc!.activeElement as HTMLElement | null;
         const inTextInput =
           active && (active.tagName === 'INPUT' || active.tagName === 'TEXTAREA');
-        const inSelect = active && active.tagName === 'SELECT';
 
         if (dir) {
           // Only let Left/Right stay inside a text input while moving through typed text;
@@ -742,13 +785,24 @@ function attachGeoRadioIframeNav() {
           return;
         }
 
-        if ((key === 'Enter' || code === 13) && active && active !== doc!.body) {
-          // Let native TV <select> picker & text inputs handle Enter directly
-          if (inTextInput || inSelect) return;
-          e.preventDefault();
-          e.stopPropagation();
-          active.click();
-          return;
+        if (
+          (key === 'Enter' || e.code === 'Enter' || e.code === 'NumpadEnter' || code === 13) &&
+          !e.repeat
+        ) {
+          const target =
+            active && active !== doc!.body
+              ? active
+              : doc!.querySelector<HTMLElement>('.mct-tv-focus');
+          if (target && target !== doc!.body) {
+            const tInText = target.tagName === 'INPUT' || target.tagName === 'TEXTAREA';
+            const tInSelect = target.tagName === 'SELECT';
+            // Let native TV <select> picker & text inputs handle Enter directly
+            if (tInText || tInSelect) return;
+            e.preventDefault();
+            e.stopPropagation();
+            target.click();
+            return;
+          }
         }
       },
       true
@@ -952,6 +1006,8 @@ export function initTvNavigation() {
             (active as HTMLInputElement).type !== 'button'));
 
       if (dir) {
+        // Never hijack Arrow keys from the GeoRadio iframe on the parent window
+        if (active && active.tagName === 'IFRAME') return;
         // Don't hijack Left/Right inside a text input or range progress bar
         if (inTextInput && (dir === 'left' || dir === 'right')) return;
         if (active instanceof HTMLInputElement && active.type === 'range' && (dir === 'left' || dir === 'right')) {
@@ -1032,6 +1088,39 @@ export function initTvNavigation() {
       // Ensure GeoRadio iframe is bound even if user opens Radio quickly
       if (document.querySelector('iframe[title="GeoRadio"]')) {
         attachGeoRadioIframeNav();
+      }
+
+      // Never hijack Enter or Arrows on the parent window while focus is inside the GeoRadio iframe
+      if (active && active.tagName === 'IFRAME') {
+        const isEnter =
+          key === 'Enter' || e.code === 'Enter' || e.code === 'NumpadEnter' || code === 13;
+        if (isEnter && !e.repeat) {
+          try {
+            const iframe = active as HTMLIFrameElement;
+            const idoc = iframe.contentDocument;
+            if (idoc) {
+              const target =
+                (idoc.activeElement && idoc.activeElement !== idoc.body
+                  ? (idoc.activeElement as HTMLElement)
+                  : null) || idoc.querySelector<HTMLElement>('.mct-tv-focus');
+              if (target) {
+                if (
+                  target.tagName === 'INPUT' ||
+                  target.tagName === 'TEXTAREA' ||
+                  target.tagName === 'SELECT'
+                ) {
+                  return;
+                }
+                e.preventDefault();
+                e.stopPropagation();
+                target.click();
+                return;
+              }
+            }
+          } catch {}
+        }
+        if (dir) return;
+        return;
       }
 
       // Remote OK / Enter triggers focused card, row, or icon button reliably on Tizen
