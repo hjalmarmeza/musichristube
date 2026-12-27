@@ -31,6 +31,7 @@ const REGISTER_SECRET = 'mct-bridge-2026';
 const CACHE_DIR = '/home/ubuntu/musichristube-audio/cache';
 const TEMP_CACHE_DIR = '/home/ubuntu/musichristube-audio/temp_cache';
 const SHARES_DIR = '/home/ubuntu/musichristube-audio/shares';
+const BACKUPS_DIR = '/home/ubuntu/musichristube-audio/backups';
 const MAX_CACHE_BYTES = Math.floor(10 * 1024 * 1024 * 1024); // 10 GB
 const MAX_TEMP_FILES = 40; // ~95 MB max rolling temp buffer safe for 15+ simultaneous searches
 const TEMP_TTL_MS = 30 * 60 * 1000; // 30 minutes
@@ -45,6 +46,18 @@ try {
 mkdirSync(CACHE_DIR, { recursive: true });
 mkdirSync(TEMP_CACHE_DIR, { recursive: true });
 mkdirSync(SHARES_DIR, { recursive: true });
+mkdirSync(BACKUPS_DIR, { recursive: true });
+
+function normalizeBackupKey(raw) {
+  const clean = (raw || '')
+    .toString()
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .toLowerCase()
+    .replace(/[^a-z0-9_-]/g, '')
+    .slice(0, 32);
+  return clean.length >= 2 ? clean : null;
+}
 
 const inFlight = new Map();
 const warmQueue = [];
@@ -601,6 +614,86 @@ const requestHandler = async (req, res) => {
       } catch {
         res.writeHead(400, { 'Content-Type': 'application/json' });
         res.end(JSON.stringify({ error: 'Invalid JSON' }));
+      }
+    });
+    return;
+  }
+
+  if (urlObj.pathname === '/user-backup' && req.method === 'GET') {
+    const key = normalizeBackupKey(urlObj.searchParams.get('key'));
+    if (!key) {
+      res.writeHead(400, { 'Content-Type': 'application/json' });
+      res.end(JSON.stringify({ error: 'Nombre inválido (mínimo 2 letras o números).' }));
+      return;
+    }
+    const filePath = path.join(BACKUPS_DIR, `${key}.json`);
+    if (!existsSync(filePath)) {
+      res.writeHead(200, { 'Content-Type': 'application/json' });
+      res.end(JSON.stringify({ ok: true, exists: false }));
+      return;
+    }
+    try {
+      const data = JSON.parse(readFileSync(filePath, 'utf8'));
+      res.writeHead(200, { 'Content-Type': 'application/json' });
+      res.end(JSON.stringify({ ok: true, exists: true, data }));
+    } catch {
+      res.writeHead(500, { 'Content-Type': 'application/json' });
+      res.end(JSON.stringify({ error: 'No se pudo leer el respaldo.' }));
+    }
+    return;
+  }
+
+  if (urlObj.pathname === '/user-backup' && req.method === 'POST') {
+    const key = normalizeBackupKey(urlObj.searchParams.get('key'));
+    if (!key) {
+      res.writeHead(400, { 'Content-Type': 'application/json' });
+      res.end(JSON.stringify({ error: 'Nombre inválido (mínimo 2 letras o números).' }));
+      return;
+    }
+    const chunks = [];
+    let totalLen = 0;
+    let aborted = false;
+    req.on('data', (chunk) => {
+      totalLen += chunk.length;
+      if (totalLen > 2 * 1024 * 1024) {
+        aborted = true;
+        req.destroy();
+        return;
+      }
+      chunks.push(chunk);
+    });
+    req.on('end', () => {
+      if (aborted) return;
+      try {
+        const parsed = JSON.parse(Buffer.concat(chunks).toString('utf8') || '{}');
+        const playlists = Array.isArray(parsed.playlists) ? parsed.playlists : [];
+        const favorites = Array.isArray(parsed.favorites) ? parsed.favorites : [];
+        const pinnedItems = Array.isArray(parsed.pinnedItems) ? parsed.pinnedItems : [];
+        const geoFavs = Array.isArray(parsed.geoFavs) ? parsed.geoFavs : [];
+        const updatedAt = Date.now();
+        const payload = { playlists, favorites, pinnedItems, geoFavs, updatedAt };
+        const filePath = path.join(BACKUPS_DIR, `${key}.json`);
+        const prevPath = path.join(BACKUPS_DIR, `${key}.prev.json`);
+        const tmpPath = path.join(BACKUPS_DIR, `${key}.tmp.${updatedAt}`);
+        if (existsSync(filePath)) {
+          try {
+            copyFileSync(filePath, prevPath);
+          } catch {}
+        }
+        writeFileSync(tmpPath, JSON.stringify(payload));
+        renameSync(tmpPath, filePath);
+        res.writeHead(200, { 'Content-Type': 'application/json' });
+        res.end(
+          JSON.stringify({
+            ok: true,
+            updatedAt,
+            playlistsCount: playlists.length,
+            favoritesCount: favorites.length,
+          })
+        );
+      } catch {
+        res.writeHead(400, { 'Content-Type': 'application/json' });
+        res.end(JSON.stringify({ error: 'Invalid backup JSON' }));
       }
     });
     return;

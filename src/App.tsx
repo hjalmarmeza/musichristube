@@ -6,6 +6,7 @@ import {
   ChevronDown,
   ChevronLeft,
   ChevronRight,
+  Cloud,
   Compass,
   Disc,
   Heart,
@@ -162,6 +163,29 @@ const formatSpanishShortDate = (pubDate?: string | null): string => {
 const toMediumOmnyArt = (url?: string | null): string => {
   if (!url) return './rcec-logo.png';
   return url.replace(/size=Large/gi, 'size=Medium');
+};
+
+const SYNC_PROFILE_KEY = 'mct_sync_profile';
+
+const normalizeSyncKey = (raw: string): string =>
+  (raw || '')
+    .toString()
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .toLowerCase()
+    .replace(/[^a-z0-9_-]/g, '')
+    .slice(0, 32);
+
+const formatSyncTime = (ts?: number): string => {
+  if (!ts) return '';
+  try {
+    return new Date(ts).toLocaleTimeString('es-ES', {
+      hour: '2-digit',
+      minute: '2-digit',
+    });
+  } catch {
+    return '';
+  }
 };
 
 const readCachedDailyDevotional = (): { date: string; track: Track } | null => {
@@ -801,6 +825,25 @@ export default function App() {
   );
   const [isTvMode] = useState<boolean>(() => detectTvMode());
   const [tvHeroIdx, setTvHeroIdx] = useState(0);
+  const [syncProfile, setSyncProfile] = useState<string>(() => {
+    try {
+      return localStorage.getItem(SYNC_PROFILE_KEY) || '';
+    } catch {
+      return '';
+    }
+  });
+  const [syncInput, setSyncInput] = useState<string>(() => {
+    try {
+      return localStorage.getItem(SYNC_PROFILE_KEY) || '';
+    } catch {
+      return '';
+    }
+  });
+  const [syncStatus, setSyncStatus] = useState<string>('');
+  const [syncBusy, setSyncBusy] = useState(false);
+  const [syncModalOpen, setSyncModalOpen] = useState(false);
+  const syncReadyRef = useRef(false);
+  const skipNextAutoPushRef = useRef(false);
 
   const updateGeoFavStations = (next: TvGeoFav[]) => {
     setGeoFavStations(next);
@@ -1462,6 +1505,196 @@ export default function App() {
       cancelled = true;
     };
   }, []);
+
+  const applyCloudSnapshot = (snap: {
+    playlists?: Playlist[];
+    favorites?: Track[];
+    pinnedItems?: PinnedItem[];
+    geoFavs?: GeoRadioFav[];
+    updatedAt?: number;
+  }) => {
+    skipNextAutoPushRef.current = true;
+    const nextPlaylists = Array.isArray(snap.playlists) ? snap.playlists : [];
+    const nextFavorites = Array.isArray(snap.favorites) ? snap.favorites : [];
+    const nextPinned = Array.isArray(snap.pinnedItems) ? snap.pinnedItems.slice(0, 6) : [];
+    const nextGeo = Array.isArray(snap.geoFavs) ? snap.geoFavs : [];
+    setPlaylists(nextPlaylists);
+    setFavorites(nextFavorites);
+    setPinnedItems(nextPinned);
+    setGeoFavStations(nextGeo);
+    try {
+      localStorage.setItem('mct_playlists', JSON.stringify(nextPlaylists));
+      localStorage.setItem('mct_favorites', JSON.stringify(nextFavorites));
+      localStorage.setItem('mct_pinned_items', JSON.stringify(nextPinned));
+      localStorage.setItem('neon_fav_stations', JSON.stringify(nextGeo));
+    } catch {}
+    setSyncStatus(
+      `Restaurado · ${nextPlaylists.length} playlists${snap.updatedAt ? ` (${formatSyncTime(snap.updatedAt)})` : ''}`
+    );
+  };
+
+  const pushCloudBackup = async (rawKey?: string, silent = false) => {
+    const key = normalizeSyncKey(rawKey ?? syncProfile);
+    if (key.length < 2) {
+      if (!silent) showNotice('Escribe un nombre de al menos 2 letras o números.');
+      return false;
+    }
+    if (!silent) setSyncBusy(true);
+    try {
+      const res = await fetch(
+        `${ORACLE_AUDIO_BRIDGE}/user-backup?key=${encodeURIComponent(key)}`,
+        {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            playlists,
+            favorites,
+            pinnedItems,
+            geoFavs: geoFavStations,
+          }),
+        }
+      );
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok || !data?.ok) {
+        if (!silent) showNotice(data?.error || 'No se pudo guardar en la nube.');
+        setSyncStatus('Error al guardar en la nube');
+        return false;
+      }
+      setSyncProfile(key);
+      setSyncInput(key);
+      try {
+        localStorage.setItem(SYNC_PROFILE_KEY, key);
+      } catch {}
+      syncReadyRef.current = true;
+      setSyncStatus(`Sincronizado · ${formatSyncTime(data.updatedAt || Date.now())}`);
+      if (!silent) {
+        showNotice(`Respaldo guardado en "${key}" (${playlists.length} playlists).`);
+      }
+      return true;
+    } catch {
+      setSyncStatus('Sin conexión con Oracle');
+      if (!silent) showNotice('No se pudo conectar con Oracle.');
+      return false;
+    } finally {
+      if (!silent) setSyncBusy(false);
+    }
+  };
+
+  const pullCloudBackup = async (
+    rawKey?: string,
+    mode: 'connect' | 'restore' = 'restore'
+  ) => {
+    const key = normalizeSyncKey(rawKey ?? syncInput ?? syncProfile);
+    if (key.length < 2) {
+      showNotice('Escribe un nombre de al menos 2 letras o números.');
+      return;
+    }
+    setSyncBusy(true);
+    try {
+      const res = await fetch(
+        `${ORACLE_AUDIO_BRIDGE}/user-backup?key=${encodeURIComponent(key)}`
+      );
+      const payload = await res.json().catch(() => ({}));
+      if (!res.ok || !payload?.ok) {
+        showNotice(payload?.error || 'No se pudo consultar la nube.');
+        return;
+      }
+
+      setSyncProfile(key);
+      setSyncInput(key);
+      try {
+        localStorage.setItem(SYNC_PROFILE_KEY, key);
+      } catch {}
+
+      const localHasData = playlists.length > 0 || favorites.length > 0;
+      if (payload.exists && payload.data) {
+        const cloudPls = Array.isArray(payload.data.playlists)
+          ? payload.data.playlists.length
+          : 0;
+        const cloudFavs = Array.isArray(payload.data.favorites)
+          ? payload.data.favorites.length
+          : 0;
+
+        if (mode === 'restore' || !localHasData) {
+          applyCloudSnapshot(payload.data);
+          syncReadyRef.current = true;
+          showNotice(`¡Restaurado desde "${key}" (${cloudPls} playlists)!`);
+        } else {
+          syncReadyRef.current = true;
+          setSyncStatus(`Conectado · nube tiene ${cloudPls} playlists y ${cloudFavs} favoritas`);
+          showNotice(
+            `Perfil "${key}" conectado. Pulsa "Restaurar" o "Guardar ahora".`,
+            4000
+          );
+        }
+      } else {
+        // No cloud backup yet for this key -> upload local snapshot right away
+        await pushCloudBackup(key, true);
+        showNotice(`Perfil "${key}" activado y respaldado automáticamente.`);
+      }
+    } catch {
+      showNotice('No se pudo conectar con Oracle.');
+    } finally {
+      setSyncBusy(false);
+    }
+  };
+
+  const disconnectCloudSync = () => {
+    setSyncProfile('');
+    setSyncStatus('');
+    syncReadyRef.current = false;
+    try {
+      localStorage.removeItem(SYNC_PROFILE_KEY);
+    } catch {}
+    showNotice('Sincronización en la nube desactivada en este dispositivo.');
+  };
+
+  // Safe initial sync check on startup if user already linked a profile
+  useEffect(() => {
+    if (!syncProfile) return;
+    const localEmpty =
+      playlists.length === 0 &&
+      favorites.length === 0 &&
+      geoFavStations.length === 0;
+    if (!localEmpty) {
+      syncReadyRef.current = true;
+      setSyncStatus(`Respaldo activo (${syncProfile})`);
+      return;
+    }
+    let cancelled = false;
+    fetch(
+      `${ORACLE_AUDIO_BRIDGE}/user-backup?key=${encodeURIComponent(syncProfile)}`
+    )
+      .then((r) => (r.ok ? r.json() : null))
+      .then((payload) => {
+        if (cancelled) return;
+        if (payload?.ok && payload.exists && payload.data) {
+          applyCloudSnapshot(payload.data);
+          syncReadyRef.current = true;
+        } else if (payload?.ok) {
+          syncReadyRef.current = true;
+        }
+      })
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  // Auto-backup changes silently to Oracle whenever profile is connected & ready
+  useEffect(() => {
+    if (!syncProfile || !syncReadyRef.current) return;
+    if (skipNextAutoPushRef.current) {
+      skipNextAutoPushRef.current = false;
+      return;
+    }
+    const timer = window.setTimeout(() => {
+      pushCloudBackup(syncProfile, true);
+    }, 2500);
+    return () => window.clearTimeout(timer);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [playlists, favorites, pinnedItems, geoFavStations, syncProfile]);
 
   useEffect(() => {
     const syncGeoFavs = () => setGeoFavStations(readGeoRadioFavorites());
@@ -3122,7 +3355,19 @@ export default function App() {
                   <div className="tv-radio-header-left">
                     <h1 className="tv-radio-title">Biblioteca</h1>
                   </div>
-                  <BrandBadge />
+                  <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
+                    <button
+                      className="tv-radio-pill"
+                      onClick={() => {
+                        setSyncInput(syncProfile);
+                        setSyncModalOpen(true);
+                      }}
+                    >
+                      <Cloud size={18} />
+                      <span>{syncProfile ? `Nube: ${syncProfile}` : 'Nube'}</span>
+                    </button>
+                    <BrandBadge />
+                  </div>
                 </div>
 
                 {/* Apple TV 5-tile quick category grid */}
@@ -3621,9 +3866,67 @@ export default function App() {
               </div>
 
               <div className="section" style={{ paddingTop: 4 }}>
-                <h2 className="section-title">Copia de seguridad</h2>
+                <h2 className="section-title" style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                  <Cloud size={20} color="#ff6b81" /> Respaldo en la nube
+                </h2>
                 <p style={{ color: 'var(--text-secondary)', fontSize: 13, marginTop: 0 }}>
-                  Guarda tus playlists y favoritas en Archivos de tu iPhone por si alguna vez borras el icono.
+                  Guarda automáticamente tus playlists, favoritas y radios en Oracle para recuperarlas si restauras tu celular o las abres en tu TV.
+                </p>
+                <div className="search-box" style={{ margin: '0 0 10px' }}>
+                  <input
+                    type="text"
+                    placeholder="Tu nombre o código (ej: hjalmar)"
+                    value={syncInput}
+                    onChange={(e) => setSyncInput(e.target.value)}
+                    autoCapitalize="none"
+                    autoCorrect="off"
+                  />
+                </div>
+                <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8, marginBottom: 8 }}>
+                  {!syncProfile || normalizeSyncKey(syncInput) !== syncProfile ? (
+                    <button
+                      className="pill-btn"
+                      style={{ background: '#fa243c', color: '#fff', borderColor: '#fa243c' }}
+                      disabled={syncBusy}
+                      onClick={() => pullCloudBackup(syncInput, 'connect')}
+                    >
+                      {syncBusy ? 'Conectando...' : 'Activar respaldo'}
+                    </button>
+                  ) : (
+                    <>
+                      <button
+                        className="pill-btn"
+                        disabled={syncBusy}
+                        onClick={() => pushCloudBackup(syncProfile, false)}
+                      >
+                        Guardar ahora
+                      </button>
+                      <button
+                        className="pill-btn"
+                        disabled={syncBusy}
+                        onClick={() => pullCloudBackup(syncProfile, 'restore')}
+                      >
+                        Restaurar
+                      </button>
+                      <button
+                        className="pill-btn"
+                        disabled={syncBusy}
+                        onClick={disconnectCloudSync}
+                      >
+                        Desconectar
+                      </button>
+                    </>
+                  )}
+                </div>
+                {syncStatus && (
+                  <p style={{ color: '#ff6b81', fontSize: 12, margin: '2px 0 16px', fontWeight: 600 }}>
+                    {syncStatus}
+                  </p>
+                )}
+
+                <h2 className="section-title" style={{ marginTop: 14 }}>Copia local</h2>
+                <p style={{ color: 'var(--text-secondary)', fontSize: 13, marginTop: 0 }}>
+                  También puedes guardar un archivo JSON en tu dispositivo.
                 </p>
                 <div style={{ display: 'flex', gap: 10 }}>
                   <button className="pill-btn" onClick={exportBackup}>
@@ -5443,6 +5746,75 @@ export default function App() {
               </button>
             </div>
           </form>
+        </div>
+      )}
+
+      {syncModalOpen && (
+        <div
+          className="modal-overlay"
+          onClick={() => setSyncModalOpen(false)}
+        >
+          <div className="modal-card" onClick={(e) => e.stopPropagation()} style={{ maxWidth: 460 }}>
+            <h3 style={{ margin: '0 0 6px', fontSize: 21, display: 'flex', alignItems: 'center', gap: 8 }}>
+              <Cloud size={22} color="#ff6b81" /> Respaldo en la nube
+            </h3>
+            <p style={{ margin: '0 0 14px', fontSize: 14, color: 'var(--text-secondary)' }}>
+              Escribe tu nombre o código para sincronizar tus playlists, favoritas y radios entre tu celular y esta TV.
+            </p>
+            <input
+              type="text"
+              className="modal-input"
+              placeholder="Ej: hjalmar"
+              value={syncInput}
+              onChange={(e) => setSyncInput(e.target.value)}
+              autoCapitalize="none"
+              autoCorrect="off"
+              autoFocus
+            />
+            {syncStatus && (
+              <p style={{ margin: '10px 0 0', fontSize: 13, color: '#ff6b81', fontWeight: 600 }}>
+                {syncStatus}
+              </p>
+            )}
+            <div className="modal-actions" style={{ flexWrap: 'wrap', gap: 8, marginTop: 18 }}>
+              <button
+                type="button"
+                className="modal-btn cancel"
+                onClick={() => setSyncModalOpen(false)}
+              >
+                Cerrar
+              </button>
+              {syncProfile && normalizeSyncKey(syncInput) === syncProfile ? (
+                <>
+                  <button
+                    type="button"
+                    className="modal-btn cancel"
+                    disabled={syncBusy}
+                    onClick={() => pullCloudBackup(syncProfile, 'restore')}
+                  >
+                    Restaurar
+                  </button>
+                  <button
+                    type="button"
+                    className="modal-btn confirm"
+                    disabled={syncBusy}
+                    onClick={() => pushCloudBackup(syncProfile, false)}
+                  >
+                    Guardar ahora
+                  </button>
+                </>
+              ) : (
+                <button
+                  type="button"
+                  className="modal-btn confirm"
+                  disabled={syncBusy || normalizeSyncKey(syncInput).length < 2}
+                  onClick={() => pullCloudBackup(syncInput, 'connect')}
+                >
+                  {syncBusy ? 'Conectando...' : 'Sincronizar'}
+                </button>
+              )}
+            </div>
+          </div>
         </div>
       )}
     </div>
