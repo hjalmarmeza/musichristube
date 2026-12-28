@@ -959,6 +959,76 @@ const requestHandler = async (req, res) => {
     return;
   }
 
+  if (urlObj.pathname === '/stream-hash') {
+    const hash = (urlObj.searchParams.get('hash') || '').toLowerCase();
+    if (!/^[a-f0-9]{40}$/.test(hash)) {
+      res.writeHead(400, { 'Content-Type': 'application/json' });
+      res.end(JSON.stringify({ error: 'Invalid hash parameter' }));
+      return;
+    }
+
+    const found = findCachedFileInDir(CACHE_DIR, hash);
+    if (!found) {
+      res.writeHead(404, { 'Content-Type': 'application/json' });
+      res.end(JSON.stringify({ error: 'Cached track not found' }));
+      return;
+    }
+
+    try {
+      const { filePath, ext } = found;
+      const stat = statSync(filePath);
+      const total = stat.size;
+      const contentType = MIME_MAP[ext] || 'audio/mp4';
+      const range = req.headers.range;
+
+      if (range) {
+        const match = range.match(/bytes=(\d+)-(\d*)/);
+        const start = match ? Number(match[1]) : 0;
+        const end = match && match[2] ? Math.min(Number(match[2]), total - 1) : total - 1;
+
+        if (start >= total || start > end) {
+          res.writeHead(416, { 'Content-Range': `bytes */${total}` });
+          res.end();
+          return;
+        }
+
+        res.writeHead(206, {
+          'Content-Type': contentType,
+          'Content-Length': end - start + 1,
+          'Content-Range': `bytes ${start}-${end}/${total}`,
+          'Accept-Ranges': 'bytes',
+          'Cache-Control': 'public, max-age=86400',
+        });
+
+        if (req.method === 'HEAD') {
+          res.end();
+          return;
+        }
+        createReadStream(filePath, { start, end }).pipe(res);
+      } else {
+        res.writeHead(200, {
+          'Content-Type': contentType,
+          'Content-Length': total,
+          'Accept-Ranges': 'bytes',
+          'Cache-Control': 'public, max-age=86400',
+        });
+        if (req.method === 'HEAD') {
+          res.end();
+          return;
+        }
+        createReadStream(filePath).pipe(res);
+      }
+    } catch (err) {
+      if (!res.headersSent) {
+        res.writeHead(500, { 'Content-Type': 'application/json' });
+        res.end(JSON.stringify({ error: err?.message || 'Stream failed' }));
+      } else if (!res.writableEnded) {
+        res.end();
+      }
+    }
+    return;
+  }
+
   if (urlObj.pathname === '/stream') {
     const q = urlObj.searchParams.get('q');
     const dur = Number(urlObj.searchParams.get('dur') || 0);
