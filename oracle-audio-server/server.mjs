@@ -1,7 +1,7 @@
 import http from 'node:http';
 import https from 'node:https';
 import { execFile } from 'node:child_process';
-import { createHash } from 'node:crypto';
+import { createHash, timingSafeEqual } from 'node:crypto';
 import {
   copyFileSync,
   createReadStream,
@@ -27,7 +27,7 @@ const TLS_KEY_PATH = '/home/ubuntu/musichristube-audio/certs/privkey.pem';
 const YTDLP = '/home/ubuntu/musichristube-audio/yt-dlp';
 const COOKIES_PATH = '/home/ubuntu/musichristube-audio/cookies.txt';
 const ANDROID_URL_FILE = '/home/ubuntu/musichristube-audio/android_url.txt';
-const REGISTER_SECRET = 'mct-bridge-2026';
+const BRIDGE_SECRET_FILE = '/home/ubuntu/musichristube-audio/bridge_secret.txt';
 const CACHE_DIR = '/home/ubuntu/musichristube-audio/cache';
 const TEMP_CACHE_DIR = '/home/ubuntu/musichristube-audio/temp_cache';
 const SHARES_DIR = '/home/ubuntu/musichristube-audio/shares';
@@ -35,6 +35,99 @@ const BACKUPS_DIR = '/home/ubuntu/musichristube-audio/backups';
 const MAX_CACHE_BYTES = Math.floor(10 * 1024 * 1024 * 1024); // 10 GB
 const MAX_TEMP_FILES = 40; // ~95 MB max rolling temp buffer safe for 15+ simultaneous searches
 const TEMP_TTL_MS = 30 * 60 * 1000; // 30 minutes
+const MAX_SHARE_FILES = 500;
+const MAX_BACKUP_PROFILES = 50;
+
+function loadBridgeSecret() {
+  if (process.env.MCT_BRIDGE_SECRET?.trim()) {
+    return process.env.MCT_BRIDGE_SECRET.trim();
+  }
+  try {
+    if (existsSync(BRIDGE_SECRET_FILE)) {
+      return readFileSync(BRIDGE_SECRET_FILE, 'utf8').trim();
+    }
+  } catch {}
+  return '';
+}
+
+function safeSecretEqual(candidate, expected) {
+  if (!candidate || !expected) return false;
+  const a = Buffer.from(String(candidate));
+  const b = Buffer.from(String(expected));
+  if (a.length !== b.length) return false;
+  return timingSafeEqual(a, b);
+}
+
+function isAuthorizedBridge(req, urlObj, bodySecret) {
+  const expected = loadBridgeSecret();
+  if (!expected) return false;
+  const auth = String(req.headers.authorization || '');
+  if (auth.startsWith('Bearer ')) {
+    return safeSecretEqual(auth.slice(7).trim(), expected);
+  }
+  // Legacy fallback for currently running Termux client using ?secret=
+  const qs = urlObj.searchParams.get('secret');
+  if (qs) return safeSecretEqual(qs, expected);
+  if (bodySecret) return safeSecretEqual(bodySecret, expected);
+  return false;
+}
+
+const rateBuckets = new Map();
+function isLocalAddress(ip) {
+  return ip === '127.0.0.1' || ip === '::1' || ip === '::ffff:127.0.0.1';
+}
+
+function checkRateLimit(req, bucketName, maxRequests, windowMs = 60000) {
+  const ip = req.socket?.remoteAddress || 'unknown';
+  if (isLocalAddress(ip)) return true;
+  const key = `${bucketName}:${ip}`;
+  const now = Date.now();
+  let b = rateBuckets.get(key);
+  if (!b || now - b.start >= windowMs) {
+    b = { start: now, count: 1, windowMs };
+    rateBuckets.set(key, b);
+    return true;
+  }
+  b.count += 1;
+  return b.count <= maxRequests;
+}
+
+setInterval(() => {
+  const now = Date.now();
+  for (const [k, b] of rateBuckets.entries()) {
+    if (now - b.start >= b.windowMs) rateBuckets.delete(k);
+  }
+}, 5 * 60 * 1000).unref();
+
+function isAllowedAppleMusicUrl(raw) {
+  try {
+    const u = new URL(raw);
+    if (u.protocol !== 'https:') return false;
+    if (u.hostname.toLowerCase() !== 'music.apple.com') return false;
+    if (u.username || u.password) return false;
+    if (u.port && u.port !== '443') return false;
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+function isAllowedOrigin(origin) {
+  if (!origin) return false;
+  if (origin === 'null') return true;
+  if (origin === 'https://hjalmarmeza.github.io') return true;
+  if (origin === 'https://161-153-197-23.sslip.io') return true;
+  try {
+    const u = new URL(origin);
+    if (
+      (u.protocol === 'http:' || u.protocol === 'https:') &&
+      (u.hostname === 'localhost' || u.hostname === '127.0.0.1')
+    ) {
+      return true;
+    }
+  } catch {}
+  return false;
+}
 
 let androidExtractorUrl = '';
 try {
@@ -398,14 +491,23 @@ async function processWarmQueue() {
   warming = false;
 }
 
-function setCors(res) {
-  res.setHeader('Access-Control-Allow-Origin', '*');
-  res.setHeader('Access-Control-Allow-Methods', 'GET, POST, HEAD, OPTIONS');
-  res.setHeader('Access-Control-Allow-Headers', 'Range, Content-Type');
-  res.setHeader(
-    'Access-Control-Expose-Headers',
-    'Content-Range, Content-Length, Accept-Ranges'
-  );
+function setSecurityAndCors(req, res) {
+  res.setHeader('X-Content-Type-Options', 'nosniff');
+  res.setHeader('X-Frame-Options', 'DENY');
+  res.setHeader('Referrer-Policy', 'no-referrer');
+  res.setHeader('Cross-Origin-Resource-Policy', 'cross-origin');
+
+  const origin = req.headers?.origin;
+  if (origin && isAllowedOrigin(origin)) {
+    res.setHeader('Access-Control-Allow-Origin', origin);
+    res.setHeader('Vary', 'Origin');
+    res.setHeader('Access-Control-Allow-Methods', 'GET, POST, HEAD, OPTIONS');
+    res.setHeader('Access-Control-Allow-Headers', 'Range, Content-Type');
+    res.setHeader(
+      'Access-Control-Expose-Headers',
+      'Content-Range, Content-Length, Accept-Ranges'
+    );
+  }
 }
 
 const MIME_MAP = {
@@ -416,7 +518,7 @@ const MIME_MAP = {
 };
 
 const requestHandler = async (req, res) => {
-  setCors(res);
+  setSecurityAndCors(req, res);
 
   if (req.method === 'OPTIONS') {
     res.writeHead(204);
@@ -425,6 +527,26 @@ const requestHandler = async (req, res) => {
   }
 
   const urlObj = new URL(req.url || '/', `http://localhost:${PORT}`);
+  const isBridgeRoute =
+    urlObj.pathname === '/android-poll' ||
+    urlObj.pathname === '/android-upload' ||
+    urlObj.pathname === '/android-error';
+  if (!isBridgeRoute && urlObj.pathname !== '/health') {
+    const isHeavy =
+      urlObj.pathname === '/import-apple' ||
+      (urlObj.pathname === '/share-playlist' && req.method === 'POST') ||
+      (urlObj.pathname === '/user-backup' && req.method === 'POST');
+    if (isHeavy && !checkRateLimit(req, 'heavy', 20, 60000)) {
+      res.writeHead(429, { 'Content-Type': 'application/json', 'Retry-After': '60' });
+      res.end(JSON.stringify({ error: 'Demasiadas peticiones, espera un minuto.' }));
+      return;
+    }
+    if (!checkRateLimit(req, 'general', 180, 60000)) {
+      res.writeHead(429, { 'Content-Type': 'application/json', 'Retry-After': '60' });
+      res.end(JSON.stringify({ error: 'Rate limit exceeded' }));
+      return;
+    }
+  }
 
   if (urlObj.pathname === '/health') {
     let usedBytes = 0;
@@ -466,8 +588,7 @@ const requestHandler = async (req, res) => {
   }
 
   if (urlObj.pathname === '/android-poll' && req.method === 'GET') {
-    const secret = urlObj.searchParams.get('secret');
-    if (secret !== REGISTER_SECRET) {
+    if (!isAuthorizedBridge(req, urlObj)) {
       res.writeHead(403, { 'Content-Type': 'application/json' });
       res.end(JSON.stringify({ error: 'Forbidden' }));
       return;
@@ -522,10 +643,9 @@ const requestHandler = async (req, res) => {
   }
 
   if (urlObj.pathname === '/android-upload' && req.method === 'POST') {
-    const secret = urlObj.searchParams.get('secret');
     const jobId = urlObj.searchParams.get('jobId') || '';
     const ext = urlObj.searchParams.get('ext') || 'm4a';
-    if (secret !== REGISTER_SECRET) {
+    if (!isAuthorizedBridge(req, urlObj)) {
       res.writeHead(403, { 'Content-Type': 'application/json' });
       res.end(JSON.stringify({ error: 'Forbidden' }));
       return;
@@ -534,15 +654,22 @@ const requestHandler = async (req, res) => {
     lastAndroidPollMs = Date.now();
     const chunks = [];
     let totalLen = 0;
+    let aborted = false;
     req.on('data', (chunk) => {
       totalLen += chunk.length;
       if (totalLen > 35 * 1024 * 1024) {
+        aborted = true;
+        if (!res.headersSent) {
+          res.writeHead(413, { 'Content-Type': 'application/json' });
+          res.end(JSON.stringify({ error: 'Payload too large' }));
+        }
         req.destroy();
         return;
       }
       chunks.push(chunk);
     });
     req.on('end', () => {
+      if (aborted) return;
       const buf = Buffer.concat(chunks);
       const job = androidActiveJobs.get(jobId);
       if (job) {
@@ -561,9 +688,8 @@ const requestHandler = async (req, res) => {
   }
 
   if (urlObj.pathname === '/android-error' && req.method === 'POST') {
-    const secret = urlObj.searchParams.get('secret');
     const jobId = urlObj.searchParams.get('jobId') || '';
-    if (secret !== REGISTER_SECRET) {
+    if (!isAuthorizedBridge(req, urlObj)) {
       res.writeHead(403, { 'Content-Type': 'application/json' });
       res.end(JSON.stringify({ error: 'Forbidden' }));
       return;
@@ -602,9 +728,27 @@ const requestHandler = async (req, res) => {
     req.on('end', () => {
       try {
         const parsed = JSON.parse(body || '{}');
-        if (parsed.secret !== REGISTER_SECRET || !parsed.url?.startsWith('https://')) {
+        if (!isAuthorizedBridge(req, urlObj, parsed.secret) || !parsed.url?.startsWith('https://')) {
           res.writeHead(403, { 'Content-Type': 'application/json' });
           res.end(JSON.stringify({ error: 'Forbidden' }));
+          return;
+        }
+        try {
+          const regUrl = new URL(parsed.url);
+          const host = regUrl.hostname.toLowerCase();
+          if (
+            host === 'localhost' ||
+            host === '127.0.0.1' ||
+            host === '::1' ||
+            /^10\.|^192\.168\.|^169\.254\.|^172\.(1[6-9]|2\d|3[0-1])\./.test(host)
+          ) {
+            res.writeHead(400, { 'Content-Type': 'application/json' });
+            res.end(JSON.stringify({ error: 'Invalid bridge host' }));
+            return;
+          }
+        } catch {
+          res.writeHead(400, { 'Content-Type': 'application/json' });
+          res.end(JSON.stringify({ error: 'Invalid bridge URL' }));
           return;
         }
         androidExtractorUrl = parsed.url.replace(/\/$/, '');
@@ -657,6 +801,10 @@ const requestHandler = async (req, res) => {
       totalLen += chunk.length;
       if (totalLen > 2 * 1024 * 1024) {
         aborted = true;
+        if (!res.headersSent) {
+          res.writeHead(413, { 'Content-Type': 'application/json' });
+          res.end(JSON.stringify({ error: 'Respaldo demasiado grande (máx 2 MB).' }));
+        }
         req.destroy();
         return;
       }
@@ -675,6 +823,16 @@ const requestHandler = async (req, res) => {
         const filePath = path.join(BACKUPS_DIR, `${key}.json`);
         const prevPath = path.join(BACKUPS_DIR, `${key}.prev.json`);
         const tmpPath = path.join(BACKUPS_DIR, `${key}.tmp.${updatedAt}`);
+        if (!existsSync(filePath)) {
+          const existingProfiles = readdirSync(BACKUPS_DIR).filter(
+            (f) => f.endsWith('.json') && !f.endsWith('.prev.json')
+          );
+          if (existingProfiles.length >= MAX_BACKUP_PROFILES) {
+            res.writeHead(429, { 'Content-Type': 'application/json' });
+            res.end(JSON.stringify({ error: 'Límite de perfiles de respaldo alcanzado.' }));
+            return;
+          }
+        }
         if (existsSync(filePath)) {
           try {
             copyFileSync(filePath, prevPath);
@@ -701,16 +859,31 @@ const requestHandler = async (req, res) => {
 
   if (urlObj.pathname === '/share-playlist' && req.method === 'POST') {
     let body = '';
+    let aborted = false;
     req.on('data', (chunk) => {
       body += chunk;
-      if (body.length > 500000) req.destroy();
+      if (body.length > 500000) {
+        aborted = true;
+        if (!res.headersSent) {
+          res.writeHead(413, { 'Content-Type': 'application/json' });
+          res.end(JSON.stringify({ error: 'Playlist demasiado grande.' }));
+        }
+        req.destroy();
+      }
     });
     req.on('end', () => {
+      if (aborted) return;
       try {
         const parsed = JSON.parse(body || '{}');
         if (!parsed.name || !Array.isArray(parsed.tracks)) {
           res.writeHead(400, { 'Content-Type': 'application/json' });
           res.end(JSON.stringify({ error: 'Invalid playlist' }));
+          return;
+        }
+        const shareFiles = readdirSync(SHARES_DIR).filter((f) => f.endsWith('.json'));
+        if (shareFiles.length >= MAX_SHARE_FILES) {
+          res.writeHead(429, { 'Content-Type': 'application/json' });
+          res.end(JSON.stringify({ error: 'Límite de playlists compartidas alcanzado.' }));
           return;
         }
         const id = createHash('sha1')
@@ -837,20 +1010,37 @@ const requestHandler = async (req, res) => {
 
   if (urlObj.pathname === '/import-apple') {
     const playlistUrl = urlObj.searchParams.get('url');
-    if (!playlistUrl || !playlistUrl.includes('music.apple.com')) {
+    if (!playlistUrl || !isAllowedAppleMusicUrl(playlistUrl)) {
       res.writeHead(400, { 'Content-Type': 'application/json' });
       res.end(JSON.stringify({ error: 'Enlace de Apple Music inválido' }));
       return;
     }
 
     try {
-      const pageRes = await fetch(playlistUrl, {
-        headers: {
-          'User-Agent':
-            'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36',
-        },
-        signal: AbortSignal.timeout(10000),
-      });
+      let currentUrl = playlistUrl;
+      let pageRes = null;
+      for (let hop = 0; hop < 3; hop++) {
+        pageRes = await fetch(currentUrl, {
+          headers: {
+            'User-Agent':
+              'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36',
+          },
+          redirect: 'manual',
+          signal: AbortSignal.timeout(10000),
+        });
+        if (pageRes.status >= 300 && pageRes.status < 400) {
+          const loc = pageRes.headers.get('location');
+          if (!loc) break;
+          const nextUrl = new URL(loc, currentUrl).toString();
+          if (!isAllowedAppleMusicUrl(nextUrl)) {
+            throw new Error('Redirección externa no permitida');
+          }
+          currentUrl = nextUrl;
+          continue;
+        }
+        break;
+      }
+      if (!pageRes) throw new Error('Sin respuesta de Apple Music');
       if (pageRes.status === 404) {
         throw new Error(
           'Apple Music devolvió 404: esa playlist está en modo privado. En Apple Music edita la playlist y activa "Mostrar en mi perfil" para poder importarla.'

@@ -1,3 +1,13 @@
 node_modules
 dist
 .DS_Store
+.env
+.env.*
+*.pem
+*.key
+*.log
+telegram.json
+cookies.txt
+bridge_secret.txt
+android_url.txt
+.mct_bridge_secret

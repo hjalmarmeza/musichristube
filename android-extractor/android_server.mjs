@@ -10,6 +10,7 @@ import {
   unlinkSync,
 } from 'node:fs';
 import path from 'node:path';
+import os from 'node:os';
 import { promisify } from 'node:util';
 
 const execFileAsync = promisify(execFile);
@@ -17,7 +18,26 @@ const execFileAsync = promisify(execFile);
 const PORT = Number(process.env.PORT || 3891);
 const ORACLE_URL =
   process.env.ORACLE_URL || 'https://audio.butaca7.duckdns.org:8085';
-const SECRET = 'mct-bridge-2026';
+const SECRET_FILE =
+  process.env.MCT_BRIDGE_SECRET_FILE || path.join(os.homedir(), '.mct_bridge_secret');
+
+function loadBridgeSecret() {
+  if (process.env.MCT_BRIDGE_SECRET?.trim()) {
+    return process.env.MCT_BRIDGE_SECRET.trim();
+  }
+  if (existsSync(SECRET_FILE)) {
+    return readFileSync(SECRET_FILE, 'utf8').trim();
+  }
+  return '';
+}
+
+const SECRET = loadBridgeSecret();
+if (!SECRET) {
+  console.error(
+    `Falta el secreto del puente. Define MCT_BRIDGE_SECRET o crea ${SECRET_FILE}`
+  );
+  process.exit(1);
+}
 const TMP_DIR = '/data/data/com.termux/files/usr/tmp/mct_tmp';
 mkdirSync(TMP_DIR, { recursive: true });
 
@@ -121,7 +141,6 @@ async function downloadBestAudio(query, dur, hash, outTemplate) {
 }
 
 const server = http.createServer(async (req, res) => {
-  res.setHeader('Access-Control-Allow-Origin', '*');
   const urlObj = new URL(req.url || '/', `http://localhost:${PORT}`);
 
   if (urlObj.pathname === '/health') {
@@ -182,10 +201,10 @@ async function startAndroidBridgeWorker() {
 
   while (true) {
     try {
-      const pollRes = await fetch(
-        `${ORACLE_URL}/android-poll?secret=${encodeURIComponent(SECRET)}`,
-        { signal: AbortSignal.timeout(28000) }
-      );
+      const pollRes = await fetch(`${ORACLE_URL}/android-poll`, {
+        headers: { Authorization: `Bearer ${SECRET}` },
+        signal: AbortSignal.timeout(28000),
+      });
 
       if (!announcedConnected && (pollRes.status === 200 || pollRes.status === 204)) {
         announcedConnected = true;
@@ -230,10 +249,13 @@ async function startAndroidBridgeWorker() {
         const upRes = await fetch(
           `${ORACLE_URL}/android-upload?jobId=${encodeURIComponent(
             job.jobId
-          )}&ext=${encodeURIComponent(foundExt)}&secret=${encodeURIComponent(SECRET)}`,
+          )}&ext=${encodeURIComponent(foundExt)}`,
           {
             method: 'POST',
-            headers: { 'Content-Type': 'application/octet-stream' },
+            headers: {
+              'Content-Type': 'application/octet-stream',
+              Authorization: `Bearer ${SECRET}`,
+            },
             body: audioBuf,
             signal: AbortSignal.timeout(35000),
           }
@@ -244,12 +266,13 @@ async function startAndroidBridgeWorker() {
         const msg = err?.message || 'yt-dlp failed';
         console.warn(`[error] ${job.query}: ${msg}`);
         await fetch(
-          `${ORACLE_URL}/android-error?jobId=${encodeURIComponent(
-            job.jobId
-          )}&secret=${encodeURIComponent(SECRET)}`,
+          `${ORACLE_URL}/android-error?jobId=${encodeURIComponent(job.jobId)}`,
           {
             method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
+            headers: {
+              'Content-Type': 'application/json',
+              Authorization: `Bearer ${SECRET}`,
+            },
             body: JSON.stringify({ error: msg }),
             signal: AbortSignal.timeout(10000),
           }
